@@ -1,0 +1,1746 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>AURA H1 取扱説明書.pdf — Folio</title>
+<style>
+:root {
+  --ink:#202126; --sub:#666a72; --muted:#767a82; --line:#e4e5e8;
+  --orange:#eb582f; --accent:#d44721; --tint:#fff0e9; --hover:#f3f4f5;
+  --desk:#eff0f2; --paper-ink:#22252a; --top:62px; --bar:55px;
+  --rail:136px; --chat:clamp(386px,31.5vw,496px);
+  --shadow:0 5px 22px #161c2b14, 0 1px 4px #161c2b0b;
+  font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,"Hiragino Sans","Noto Sans JP","Yu Gothic UI","Meiryo",sans-serif;
+  color:var(--ink); font-synthesis:weight;
+}
+*{box-sizing:border-box}
+body,h1,h2,h3,p,ul,ol,figure{margin:0}
+body{height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column;background:white}
+button,input,textarea{font:inherit;color:inherit;border:0;background:none;padding:0;margin:0}
+button,a,summary{touch-action:manipulation}
+button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;border-radius:7px;font-weight:500;user-select:none}
+button:hover{background:var(--hover)}
+button:disabled{opacity:.38;cursor:default}
+button:focus-visible,[tabindex]:focus-visible,input:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+button:active:not(:disabled){filter:brightness(.94)}
+svg{display:block}
+.ico{flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.sprite{position:absolute;overflow:hidden;width:0;height:0}
+[hidden]{display:none!important}
+::selection{background:#ffcbaf;color:#262219}
+.grow{flex:1 1 auto;min-width:0}
+.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.icon{width:32px;height:32px;flex:none;color:#52565e}
+.sep{width:1px;height:20px;flex:none;background:var(--line)}
+.top{position:relative;z-index:4;display:flex;align-items:center;height:var(--top);flex:none;padding:0 22px;gap:20px;border-bottom:1px solid var(--line);user-select:none}
+.brand{display:flex;gap:8px;align-items:center;color:#17181b;font:700 25px/1 Arial,sans-serif;letter-spacing:-1.2px}
+.brand svg{width:30px;height:32px}
+.top .sep{height:24px}
+.docname,.top-actions,.group,.panelhead,.railhead,.tools,.source-title,.branch-bar,.field-tools,.answer-label,.source-row,.input-options,.menu-title,.dialoghead{display:flex;align-items:center}
+.docname{min-width:0;gap:10px;font-weight:600;font-size:14px;letter-spacing:.02em}
+.docname svg{flex:none}
+.badge{font-size:11px;font-weight:500;background:#f2f3f4;flex:none;padding:3px 8px;border-radius:5px;color:#646872;display:inline-flex;align-items:center;gap:4px;line-height:1.5;letter-spacing:.025em}
+.top-actions{margin-left:auto;gap:8px;font-size:13px;flex:none}
+.top-actions button{height:35px;padding:0 11px}
+.top-actions .ico{width:17px;height:17px}
+.top-actions .primary{padding:0 14px;margin-left:4px}
+.primary{background:var(--orange);color:white;font-weight:600}
+.primary:hover{background:#d94a22}
+#help{color:#585c63}
+#threads{border:1px solid #dedfe2}
+.workspace{display:flex;min-height:0;flex:1;position:relative}
+.rail{flex:none;width:var(--rail);border-right:1px solid var(--line);background:#fafafb;display:flex;flex-direction:column;user-select:none}
+.railhead,.panelhead,.tools{height:var(--bar);flex:none;font-weight:600}
+.railhead{justify-content:space-between;padding:0 11px 0 19px;font-size:13px}
+.railhead .icon{width:27px}
+#minis{overflow-y:auto;padding:9px 0 6px;scrollbar-width:thin;scrollbar-color:#d7d9dd transparent}
+.mini{display:flex;flex-direction:column;gap:8px;position:relative;margin:0 auto 20px;font:500 13px/1.2 Arial,sans-serif;color:var(--sub);border-radius:2px}
+.mini:hover{background:none}
+.thumb,.crop{display:block;position:relative;background:white;overflow:hidden;pointer-events:none}
+.thumb{box-shadow:0 0 0 1px #1821301f,0 1px 4px #1821300f;border-radius:1px}
+.mini:hover .thumb{outline:2px solid #b6bbc2}
+.mini[aria-current] .thumb{outline:2px solid var(--orange);outline-offset:2px}
+.mini[aria-current]{color:var(--accent);font-weight:700}
+.mini-dot{height:6px;width:6px;border-radius:50%;background:var(--orange);position:absolute;bottom:5px;left:calc(50% + 11px)}
+.reader{flex:1;min-width:0;display:flex;flex-direction:column;position:relative;background:var(--desk)}
+.tools{background:#fff;justify-content:space-between;gap:5px;border-bottom:1px solid var(--line);font-size:13px;padding:0 clamp(12px,1.45vw,28px);color:#373b42;user-select:none}
+.group{gap:2px}
+.tools .icon{height:32px;width:30px;color:#41444a}
+.tools .sep{height:18px;margin:0 6px}
+.tools .chev .ico{width:16px}
+#page{border:1px solid #dedfe2;box-shadow:0 1px 2px #20273305;border-radius:6px;width:35px;height:28px;text-align:center;font:500 13.5px Arial,sans-serif}
+.page-total{font:400 13px Arial,sans-serif;white-space:nowrap;color:var(--sub);margin:0 5px}
+#zoom{width:72px;height:32px;gap:4px;font-size:13px;font-variant-numeric:tabular-nums}
+#zoom .ico,.small-arrow.ico{width:14px;height:14px}
+.mode{height:33px;padding:0 9px;font-size:12.5px;gap:6px}
+.mode .ico{width:17px;height:17px}
+.mode[aria-pressed=true],button[aria-expanded=true]:not(.primary){color:var(--accent);background:var(--tint)}
+.book{flex:1;min-height:0;position:relative}
+#viewer{position:absolute;inset:0;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#c1c3ca transparent}
+#viewer:focus-visible{outline-offset:-2px}
+#stack{display:flex;flex-direction:column;align-items:center;gap:22px;width:max-content;min-width:100%;padding:22px 24px;position:relative}
+.sheet{position:relative;flex:none;background:#fff;box-shadow:0 1px 3px #131a2714,0 3px 10px #131a2708,0 0 0 1px #3038420b}
+.surface{position:absolute;inset:0;overflow:hidden}
+#viewer.region .sheet{cursor:crosshair;user-select:none;touch-action:none}
+.region .sheet .paper{pointer-events:none}
+#back{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);background:#292c32;color:white;box-shadow:var(--shadow);padding:10px 15px;border-radius:22px;font-size:13px;z-index:2}
+#back:hover{background:#3b3f45}
+#back.above{bottom:auto;top:14px}
+#back .ico{width:16px}
+
+/* The sample uses fixed paper coordinates for text, previews and annotations. */
+.paper{
+  position:absolute;left:0;top:0;transform-origin:0 0;width:760px;height:1096px;
+  padding:38px 60px 0;background:#fff;color:var(--paper-ink);white-space:normal;
+  text-align:left;font:400 16px/1.85 Arial,"Hiragino Sans","Noto Sans JP","Yu Gothic","Meiryo",sans-serif;letter-spacing:.01em;
+}
+.paper-head,.folio{display:flex;align-items:center;justify-content:space-between;color:#686d73;font-size:12px;letter-spacing:.04em;border-bottom:1px solid #cdd0d3;padding-bottom:13px}
+.aura{font-family:Arial,sans-serif;font-size:16px;line-height:1.2;font-weight:800;color:#22252b;letter-spacing:.16em}
+.aura em{font-style:normal;font-weight:400;letter-spacing:.02em;margin-left:8px}
+.folio{position:absolute;bottom:29px;left:60px;right:60px;border:0;border-top:1px solid #d4d6d9;padding:13px 0 0;font-family:Arial,sans-serif}
+.folio b{color:#3d4046;font-size:15px}
+.lead{position:relative;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:258px;padding:32px 0 27px}
+.section-num{font:bold 14px/1 Arial,sans-serif;color:#db5128;letter-spacing:.1em;display:flex;align-items:center;gap:11px;margin-bottom:17px}
+.section-num::after{content:"";width:37px;height:2px;background:#ec623b}
+.paper h1{font-size:33px;letter-spacing:.025em;line-height:1.38;margin-bottom:19px}
+.paper p{color:#35383d}
+.lead p{max-width:356px}
+.lead.compact{min-height:0;padding:43px 0 12px}
+.lead.compact p{max-width:none}
+.product{width:272px;height:245px;position:absolute;right:-4px;top:50%;transform:translateY(-49%);user-select:none;pointer-events:none}
+.paper h2{display:flex;align-items:center;font-size:21px;line-height:1.5;margin:33px 0 17px;letter-spacing:.03em}
+.paper h2::before{display:block;content:"";height:21px;width:4px;border-radius:1px;background:#ed6239;margin-right:12px}
+.lead:not(.compact) + h2{margin-top:14px}
+.paper h3{font-size:17px;margin:20px 0 4px}
+.paper table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.5;text-align:left;border-top:1px solid #babfc4;border-bottom:1px solid #cbd0d5;font-variant-numeric:tabular-nums}
+.paper tr+tr,.paper tbody tr:first-child{border-top:1px solid #dce0e3}
+.paper th{font-size:14px;padding:12px 13px;background:#f1f2f4;font-weight:600;color:#41454b}
+.paper td{padding:15px 13px}
+.paper td:first-child{font-weight:600;white-space:nowrap}
+.paper td .ico{display:inline-block;vertical-align:-4px;width:20px;height:20px;margin-right:9px}
+.paper .modes th:nth-child(2),.paper .modes td:nth-child(2),.paper .modes th:nth-child(3),.paper .modes td:nth-child(3){text-align:center}
+.paper .note{color:#696e75;font-size:13px;margin-top:11px;line-height:1.7}
+.paper ol{padding:0;counter-reset:steps;font-size:15.5px;list-style:none}
+.paper li{position:relative;counter-increment:steps;padding:0 0 0 36px;line-height:1.8;margin-bottom:14px}
+.paper li::before{content:counter(steps);position:absolute;left:0;top:3px;border:1.3px solid #50555c;color:#32363b;width:21px;height:21px;font:600 13px/21px Arial,sans-serif;text-align:center;border-radius:50%}
+.paper aside{display:flex;align-items:flex-start;gap:12px;padding:14px 19px;background:#f5f6f7;margin-top:22px;border-radius:4px;font-size:14px;line-height:1.75}
+.paper aside .ico{margin-top:3px;color:#60646b}
+.paper aside b{display:block;margin-bottom:3px}
+.paper .index{margin-top:18px}
+.paper .index a{display:flex;text-decoration:none;color:inherit;align-items:center;padding:10px 0;border-bottom:1px solid #dddfe1;font-size:15px}
+.index span{margin-left:auto;color:#737881}
+.index a:hover{color:var(--accent)}
+.paper .spec td:first-child{background:#f5f6f7;width:32%}
+.paper .cover-block{height:452px;position:relative;overflow:hidden;background:#f2f2f1;margin:24px 0 38px;border-radius:3px}
+.cover-block .product{width:485px;height:435px;right:85px}
+.paper .cover-title{font:700 56px/1 Arial,sans-serif;letter-spacing:.06em;margin:20px 0}
+.paper .cover-title span{font-weight:400;letter-spacing:0}
+.paper .cover-sub{font-size:21px}
+.paper .cover-line{height:5px;width:58px;background:var(--orange);margin-top:51px}
+.chart{margin:16px 0 14px;border:1px solid #dcdfe2;padding:17px 23px}
+.chart-row{display:flex;gap:15px;align-items:center;font-size:14px;margin:14px 0}
+.chart-row b{width:124px}
+.chart-row i{height:15px;background:#6b7887}
+.chart-row strong{font:600 14px Arial,sans-serif}
+.paper dl{margin:10px 0}
+.paper dt{font-weight:700;line-height:1.6;border-top:1px solid #d5d8dd;padding-top:20px;margin-top:23px}
+.paper dd{margin:9px 0 0;color:#41444b;font-size:15px}
+.annotations{pointer-events:none;position:absolute;inset:0;user-select:none}
+.hit{position:absolute;background:#ffe6a9a8;mix-blend-mode:multiply;border-radius:2px}
+.hit.active,.hit.pending{background:#ffdf91b8}
+.hit.rect{border:1.5px solid #eb865d;border-radius:3px;background:#ffbe8e25}
+.hit.rect.active,.hit.rect.pending{border:2px solid var(--orange);background:#ffb08024}
+.hit.preview{border:1.5px dashed var(--orange);background:#ff9c571f}
+.hit.search-hit{background:#fda965ab;outline:1px solid #ef7022}
+.hit.destination{outline:2px solid #ef8659;outline-offset:4px;background:#ffeabc8c;animation:ref 3s ease forwards}
+@keyframes ref{0%,65%{opacity:1}100%{opacity:0}}
+.pin{pointer-events:auto;position:absolute;transform:translate(-50%,-50%);color:#ca491e;background:#fff1e8;height:27px;width:27px;border-radius:50%;box-shadow:0 1px 3px #49160012,0 0 0 1px #f3cdb8}
+.pin.active,.pin:hover{color:white;background:var(--orange);box-shadow:0 2px 4px #bb522735}
+.pin .ico{width:16px;height:16px}
+.region .pin{pointer-events:none}
+#selectBar{position:fixed;z-index:10;gap:2px;padding:5px;display:flex;align-items:center;border:1px solid var(--line);background:#fff;box-shadow:0 3px 16px #1a1d2a24;border-radius:10px}
+#selectBar button{padding:6px 10px;font-size:13px;gap:5px}
+#selectBar .ico{width:16px;height:16px}
+#selectBar .sep{margin:0 3px}
+
+/* Conversation */
+.chat{position:relative;flex:none;display:flex;flex-direction:column;width:var(--chat);min-width:0;border-left:1px solid #dcdee1;background:white;z-index:3}
+.panelhead{border-bottom:1px solid var(--line);padding:0 17px 0 23px;gap:10px;font-size:15px;user-select:none}
+.panelhead>.ico{width:19px;height:19px}
+.panelhead .icon{margin-left:auto}
+.tab-strip{display:flex;align-items:center;padding:0 12px;flex:none;border-bottom:1px solid var(--line)}
+.tab-strip:not(.overflowing) .icon{display:none}
+.tab-strip .icon{width:26px;height:28px}
+.tab-strip .ico{width:15px;height:15px}
+#branchTabs{display:flex;position:relative;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain;gap:3px}
+#branchTabs::-webkit-scrollbar{display:none}
+#branchTabs button{flex:none;border-radius:0;position:relative;padding:0 14px;height:41px;gap:6px;color:var(--sub);font-size:13px}
+#branchTabs button:focus-visible{outline-offset:-3px}
+#branchTabs [aria-selected="true"]{font-weight:650;color:var(--accent)}
+#branchTabs [aria-selected="true"]::after{position:absolute;bottom:0;left:5px;right:5px;height:2px;background:var(--orange);content:""}
+#branchTabs .unsent{height:5px;width:5px;border-radius:50%;background:var(--orange)}
+#splitter{position:absolute;top:0;bottom:0;left:-6px;width:11px;cursor:col-resize;z-index:2;touch-action:none;display:grid;place-items:center}
+#splitter::before{content:"";display:block;background:#c8cbd0;height:38px;width:4px;border-radius:3px}
+#splitter:hover::before,#splitter:focus-visible::before,.resizing #splitter::before{background:var(--orange);height:56px}
+.resizing{cursor:col-resize;user-select:none}
+.resizing .book,.resizing .feed{pointer-events:none}
+.feed{position:relative;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#d0d2d6 transparent;flex:1;min-height:0;padding:22px 24px 12px;font-size:14px;line-height:1.8;overflow-wrap:anywhere}
+.preview-card{border:1px solid #e3e4e7;background:#f9fafb;border-radius:11px;padding:13px 15px 14px;position:relative}
+.source-title{gap:8px;font-size:12px;color:#5e626b;font-weight:600;margin-bottom:7px;line-height:21px}
+.source-title>.ico{width:16px;height:16px;color:var(--orange);stroke-width:2}
+.source-title .page-tag{color:#696e76;font:500 12px Arial,sans-serif;border-left:1px solid #d7dade;padding-left:9px}
+.source-title button{margin-left:auto;width:26px;height:26px;margin-right:-5px;margin-block:-3px}
+.source-title button .ico{width:16px;height:16px}
+.preview-card blockquote{margin:0;font-size:13.5px;color:#41454c;line-height:1.7;white-space:pre-line;max-height:126px;overflow:auto;scrollbar-width:thin}
+.crop{border-radius:3px;flex:none}
+.crop-wrap{display:flex;justify-content:center;min-width:0}
+.crop-wrap:hover{background:transparent;outline:1px solid #fe9e78}
+.user-message{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:23px 0 21px}
+.user-message p{background:var(--tint);padding:12px 16px;border-radius:16px 16px 4px 16px;white-space:pre-wrap;min-width:0;max-width:90%;line-height:1.7}
+.user-message .fork{width:26px;opacity:0}
+.user-message:hover .fork,.user-message .fork:focus-visible{opacity:1}
+.answer{position:relative}
+.answer-label{font-size:13px;font-weight:650;gap:8px;margin-bottom:9px;letter-spacing:.02em}
+.answer-label .i-spark{width:22px;height:22px;color:var(--orange);stroke-width:1.35}
+.answer p+p{margin-top:10px}
+.answer ul{padding-left:20px}
+.answer li{padding-left:1px;margin-top:10px}
+.answer li::marker{color:#6d7077;font-size:13px}
+.answer strong{font-weight:650}
+.source-row{flex-wrap:wrap;gap:6px;margin-top:15px;font-size:12px;color:var(--sub)}
+.source-row .ref{color:#454952;background:#f6f7f8;font-size:12px;gap:5px;min-height:26px;line-height:1.3;padding:5px 8px;border-radius:6px}
+.source-row .ref:hover{color:var(--accent);background:var(--tint)}
+.ref .ico{width:13px;height:13px}
+.msg-actions{display:flex;align-items:center;gap:6px;margin-top:11px}
+.msg-actions button,.fork,.branch-switch button,.suggestions button{color:#61656e;font-size:12.5px;gap:6px;min-height:29px;padding:4px 7px}
+.msg-actions .fork{margin-left:-7px}
+.msg-actions .ico,.fork .ico,.branch-switch .ico,.suggestions .ico{width:16px;height:16px}
+.msg-actions button:hover,.fork:hover{color:var(--accent);background:var(--tint)}
+.msg-actions .copy{padding:5px}
+.msg-actions .copy .ico{width:15px;height:15px}
+.suggestions{display:flex;flex-direction:column;gap:8px;align-items:flex-start;margin-top:17px;padding-top:16px;border-top:1px solid var(--line)}
+.suggestions h3{font-size:12px;line-height:1.5;font-weight:500;color:#70747c;margin-bottom:3px}
+.suggestions button{white-space:normal;text-align:left;line-height:1.5;background:#fff;padding:8px 12px;gap:9px;border:1px solid #e2e4e7;border-radius:9px;color:#444851;font-size:13px}
+.suggestions .ico{color:#888c92}
+.suggestions button:hover{background:#fff8f4;border-color:#f4ae91;color:var(--accent)}
+.suggestions button:hover .ico{color:var(--accent)}
+.branch-switch{display:flex;align-items:center;justify-content:space-between;padding:6px 3px 6px 10px;font-size:12px;border:1px solid #f9d8c7;background:#fff8f4;border-radius:9px;margin-top:15px;color:var(--accent);gap:4px}
+.branch-switch span{font-weight:600}
+.branch-switch button{min-height:26px;color:var(--accent)}
+.branch-switch button:hover,.branch-bar button:hover{background:#ffe8da}
+.branch-switch .choose{padding:1px 3px;max-width:72%;justify-content:flex-start;gap:7px}
+.branch-switch .choose span{min-width:0}
+.branch-switch .icon{width:26px;height:26px}
+.composer{padding:15px 20px 21px;background:#fff;flex:none}
+.field{border:1px solid #d6d9de;box-shadow:0 2px 6px #1d20300b;border-radius:15px;background:white;overflow:hidden}
+.field:focus-within{border-color:#f49a7c;box-shadow:0 0 0 3px #ffede5}
+#question{width:100%;display:block;line-height:1.65;resize:none;min-height:59px;max-height:116px;outline:none;padding:14px 16px 8px}
+#question::placeholder{color:#878b92}
+.field-tools{justify-content:space-between;padding:0 10px 10px}
+#send{width:33px;height:33px;border-radius:10px}
+#send .ico{width:19px;height:19px;stroke-width:2.1}
+#scope{font-size:12px;gap:6px;color:#61656c;height:29px;padding:0 7px}
+#scope>.ico:first-child{width:15px;height:15px}
+.branch-bar{background:#fff5ee;gap:8px;color:#b94018;font-size:12px;padding:6px 10px 6px 14px;font-weight:600}
+.branch-bar .ico{width:16px;height:16px}
+.branch-bar .icon{color:inherit;width:23px;height:23px;margin-left:auto}
+.draft-title{font-size:15px;margin:25px 0 6px;display:flex;align-items:center;gap:8px}
+.draft-title .ico{color:var(--orange)}
+.draft-copy{font-size:13px;color:var(--sub)}
+
+/* Popovers, search and narrow windows */
+#menu,#searchBox{position:fixed;z-index:12;background:white;box-shadow:var(--shadow);border-radius:12px;border:1px solid #dedfe2}
+#menu{width:max-content;min-width:170px;max-width:min(375px,96vw);max-height:min(475px,85vh);padding:5px;overflow:auto;line-height:1.5}
+#menu button{padding:10px;display:flex;width:100%;justify-content:flex-start;gap:10px;font-size:13px;text-align:left;font-weight:400}
+#menu button.chosen{background:var(--tint);color:var(--accent);font-weight:500}
+#menu button .ico{width:16px;height:16px}
+#menu button .check{margin-left:auto}
+#menu small{display:block;color:var(--sub);font-size:11px;margin-bottom:2px}
+#menu .menu-title{font-weight:600;justify-content:space-between;padding:8px 11px;font-size:13px}
+#menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+#menu .list{width:min(324px,90vw)}
+#menu .list span{display:block}
+#searchBox{display:flex;align-items:center;gap:4px;padding:6px 9px;left:auto;font-size:13px}
+#searchBox .icon{width:25px;height:26px}
+#searchBox input{outline:0;padding:5px;width:145px}
+#count{color:var(--sub);margin-right:6px;font-size:12px}
+dialog{width:min(460px,92vw);color:var(--ink);border:0;border-radius:17px;box-shadow:var(--shadow);padding:22px 24px 26px}
+dialog::backdrop{background:#1a1c2352}
+.dialoghead{font-size:17px;font-weight:650;justify-content:space-between;margin-bottom:16px}
+dialog li{margin:12px 0;line-height:1.8}
+dialog ol{padding-left:22px}
+dialog p{background:var(--hover);color:var(--sub);border-radius:9px;font-size:13px;line-height:1.7;padding:13px;margin-top:17px}
+#detail{width:max-content;max-width:95vw}
+#toast{position:fixed;z-index:20;padding:10px 17px;background:#272931;color:white;font-size:13px;left:50%;bottom:24px;transform:translateX(-50%);border-radius:9px;box-shadow:var(--shadow);pointer-events:none}
+.reader.tight .mode span,.reader.tiny .tools .sep,.reader.tiny .mode span{display:none}
+.reader.tight .tools,.reader.tiny .tools{padding:0 9px;gap:1px}
+.reader.tight .mode,.reader.tiny .mode{width:32px;padding:0}
+.reader.show-rect-label #rect{width:auto;padding:0 6px}
+.reader.show-rect-label #rect span{display:inline}
+.reader.tiny .tools .icon,.reader.tiny .mode{width:27px}
+.reader.tiny .group{gap:0}
+.reader.tiny #zoom{width:60px}
+@media(max-width:1250px){
+  :root{--rail:116px;--chat:378px}
+  .top{gap:15px;padding:0 17px}
+  .feed{padding:19px}
+  .tools{padding:0 12px}
+  .tools .sep{margin:0 3px}
+  .mode{padding:0 7px}
+  .composer{padding:12px 16px 17px}
+}
+@media(max-width:1080px){
+  :root{--chat:350px}
+  .rail{position:absolute;background:#fff;top:0;bottom:0;left:0;z-index:5;box-shadow:4px 0 12px #20222e16}
+  .top-actions{gap:4px}
+  .top-actions button{padding:0 8px}
+  .top-actions .primary{padding:0 10px}
+  .top{gap:12px}
+  .docname .badge{display:none}
+  .feed{padding:17px}
+  .panelhead{padding:0 15px}
+}
+@media(max-width:860px){
+  :root{--top:55px;--bar:49px}
+  .chat{position:absolute;top:0;right:0;bottom:0;width:min(398px,92vw)!important;box-shadow:-4px 0 20px #181c2921;z-index:5}
+  #splitter,.top-actions span,#help span{display:none}
+  .top-actions button,.top-actions .primary{margin:0;width:33px;padding:0;border:0}
+  .top .sep{display:none}
+  .top{padding:0 12px}
+  .brand{font-size:21px;gap:5px}
+  .brand svg{width:26px}
+  .docname{font-size:13px}
+}
+@media(max-width:520px){
+  .docname svg,.brand span,.reader.tiny #search,.reader.tiny #prev,.reader.tiny #next{display:none}
+  .tools{gap:0}
+  .top{gap:8px}
+  .page-total{margin-right:0}
+  .pin{width:18px;height:18px}
+  .pin .ico{width:12px;height:12px}
+  .composer{padding:10px 13px}
+  .feed{padding:15px}
+}
+@media(max-height:875px){
+  :root{--top:54px;--bar:49px}
+  .feed{padding-top:16px}
+  .user-message{margin:16px 0}
+  .answer li{margin-top:6px}
+  .suggestions{margin-top:13px;padding-top:13px}
+  .suggestions button{padding:6px 11px}
+  .composer{padding-top:8px;padding-bottom:13px}
+  #question{min-height:47px}
+}
+@media(max-height:815px){
+  .suggestions h3{display:none}
+  .source-row{margin-top:10px}
+  .msg-actions{margin-top:7px}
+}
+</style>
+</head>
+<body>
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+
+<!-- Original vector artwork shared by the pages and their thumbnails. -->
+<linearGradient id="metal" x2=".94" y2=".25">
+  <stop stop-color="#27292b"/><stop offset=".14" stop-color="#808283"/><stop offset=".29" stop-color="#414344"/><stop offset=".62" stop-color="#242526"/><stop offset=".86" stop-color="#3b3d3e"/><stop offset="1" stop-color="#131516"/>
+</linearGradient>
+<linearGradient id="band" x1=".08" y1="0" x2=".75" y2=".93">
+  <stop stop-color="#141617"/><stop offset=".27" stop-color="#545657"/><stop offset=".63" stop-color="#292a2d"/><stop offset="1" stop-color="#131417"/>
+</linearGradient>
+<linearGradient id="pad" x1=".1" y1="0" x2=".55" y2=".97">
+  <stop stop-color="#303233"/><stop offset=".14" stop-color="#555759"/><stop offset=".32" stop-color="#3c3d3e"/><stop offset=".77" stop-color="#1d1e21"/><stop offset="1" stop-color="#0e0f12"/>
+</linearGradient>
+<radialGradient id="foam" cx=".56" cy=".48" r=".58">
+  <stop offset=".29" stop-color="#101114"/><stop offset=".57" stop-color="#191a1c"/><stop offset=".76" stop-color="#343638"/><stop offset=".88" stop-color="#262729"/><stop offset="1" stop-color="#111214"/>
+</radialGradient>
+<linearGradient id="rim" x1="0" y1="0" x2=".26" y2="1">
+  <stop stop-color="#9c9e9d"/><stop offset=".13" stop-color="#55585b"/><stop offset=".35" stop-color="#26292b"/><stop offset=".85" stop-color="#141618"/><stop offset="1" stop-color="#383b3d"/>
+</linearGradient>
+<linearGradient id="face" x1=".15" y1=".04" x2=".8" y2=".94">
+  <stop stop-color="#5d5f60"/><stop offset=".25" stop-color="#47494b"/><stop offset="1" stop-color="#212224"/>
+</linearGradient>
+<linearGradient id="edge" x1="0" y1="0" x2=".25" y2="1">
+  <stop stop-color="#ccc"/><stop offset=".24" stop-color="#737475"/><stop offset=".5" stop-color="#28292a"/><stop offset=".86" stop-color="#101113"/><stop offset="1" stop-color="#454647"/>
+</linearGradient>
+<radialGradient id="shade">
+  <stop stop-opacity=".22"/><stop offset="1" stop-opacity="0"/>
+</radialGradient>
+<pattern id="mesh" width="3" height="3" patternUnits="userSpaceOnUse">
+  <circle cx=".8" cy=".8" r=".65" fill="#050507"/><circle cx="2.3" cy="2.3" r=".65" fill="#0a0a0c"/>
+</pattern>
+<symbol id="headphones" viewBox="0 0 300 270">
+  <ellipse cx="152" cy="251" rx="146" ry="14" fill="url(#shade)" opacity=".48"/>
+  <ellipse cx="185" cy="250" rx="79" ry="10" fill="url(#shade)" opacity=".58"/>
+  <g transform="rotate(-22 87 171)">
+    <rect x="34" y="119" width="83" height="113" rx="42" fill="url(#rim)" stroke="#181a1c"/>
+    <ellipse cx="77" cy="175" rx="38" ry="58" fill="url(#band)" stroke="#101115"/>
+    <path d="M80 119C46 133 50 219 83 230" fill="none" stroke="#141415" stroke-width="4"/>
+    <path d="M93 117C42 119 43 229 92 232L106 232V117Z" fill="url(#pad)"/>
+    <ellipse cx="102" cy="174.5" rx="40" ry="57.5" fill="url(#foam)" stroke="#19191b" stroke-width=".5"/>
+    <ellipse cx="102" cy="174" rx="24" ry="40" fill="#0d0e0f"/>
+    <ellipse cx="95" cy="177" rx="17" ry="35" fill="#232427"/>
+    <ellipse cx="95" cy="177" rx="17" ry="35" fill="url(#mesh)"/>
+    <path d="M68 154C76 108 122 103 137 152" fill="none" stroke="#888" opacity=".4"/>
+  </g>
+  <path d="M34 140C10 30 99 -6 170 17C230 36 259 83 255 142L231 143C224 54 169 30 114 41C65 51 59 94 68 133Z" fill="url(#band)" stroke="#0d0e0f"/>
+  <path d="M42 116C42 62 68 20 135 25C180 29 214 57 225 99C204 44 150 31 116 41C80 48 61 76 64 113Z" fill="url(#pad)"/>
+  <path d="M55 122C48 66 78 20 140 25C195 30 229 70 235 125" fill="none" stroke="#6a6c6c" opacity=".46"/>
+  <path d="M39 129C22 32 106 -6 175 21C239 44 256 84 249 154" fill="none" stroke="url(#metal)" stroke-width="14"/>
+  <path d="M32 110C30 26 120 -10 189 28C231 49 253 84 253 120" fill="none" stroke="#b9bcbe" opacity=".63"/>
+  <g transform="rotate(-10 45 134)">
+    <rect x="33" y="108" width="28" height="47" rx="5" fill="url(#metal)" stroke="#202123" stroke-width=".6"/>
+    <path d="M34 116H60M34 120H60" stroke="#181a1b"/>
+    <path d="M34 118H58" stroke="#ea7043" stroke-width="1.6"/>
+    <rect x="37" y="147" width="6" height="15" rx="3" fill="#111"/>
+  </g>
+  <g transform="rotate(25 204 188)">
+    <path d="M155 129L187 129V250H155C107 248 104 131 155 129Z" fill="url(#pad)" stroke="#212225" stroke-width=".7"/>
+    <ellipse cx="166" cy="189" rx="41" ry="61" fill="url(#pad)"/>
+    <path d="M154 131C111 145 119 245 159 249" stroke="#838587" stroke-width=".8" opacity=".36" fill="none"/>
+    <path d="M164 130C122 147 127 235 165 249" stroke="#101214" opacity=".5" stroke-dasharray="1 1.3" fill="none"/>
+    <ellipse cx="187" cy="189" rx="39" ry="60" fill="#101113"/>
+    <path d="M184 130L219 130L219 248L181 248C141 245 136 133 184 130Z" fill="url(#rim)" stroke="#17181a" stroke-width=".7"/>
+    <path d="M196 131C145 137 150 238 193 248" stroke="#151618" fill="none" stroke-width="1.6"/>
+    <path d="M196 132C151 139 151 238 194 247" stroke="#696b6e" fill="none" stroke-width=".65"/>
+    <ellipse cx="211" cy="189" rx="45" ry="60" fill="url(#rim)" stroke="#131418"/>
+    <ellipse cx="215.5" cy="189" rx="42" ry="59" fill="url(#face)" stroke="url(#edge)" stroke-width="1.8"/>
+    <ellipse cx="215.5" cy="189" rx="38" ry="54" fill="none" stroke="#a9acaf" stroke-width=".45" opacity=".48"/>
+    <path d="M204 196L213 179H216L225 196H220L214.5 185L209 196ZM213 196L215.5 191L218 196Z" fill="#b4b6b6" opacity=".95"/>
+    <rect x="160" y="213" width="9" height="18" rx="4.5" transform="rotate(-25 164 222)" fill="#151719"/>
+    <rect x="160" y="213" width="6" height="16" rx="3" transform="rotate(-25 164 222)" fill="#5d5f60"/>
+    <circle cx="179" cy="237" r="1.5" fill="#fa8754"/>
+  </g>
+  <g transform="rotate(10 248 115)">
+    <rect x="226" y="96" width="34" height="60" rx="10" fill="url(#metal)" stroke="#1c1c1e" stroke-width="1"/>
+    <path d="M226 106Q242 103 260 106M226 111Q242 108 260 111" stroke="#161719" stroke-width="1.5" fill="none"/>
+    <path d="M226 108.5Q242 105.5 260 108.5" stroke="#ee723d" stroke-width="2.3" fill="none"/>
+    <path d="M232 119V140" stroke="#868789" stroke-width=".6"/>
+    <circle cx="245" cy="142" r="10" fill="url(#band)" stroke="#191a1b"/>
+    <circle cx="245" cy="142" r="8.8" fill="url(#face)" stroke="#606264" stroke-width=".6"/>
+  </g>
+</symbol>
+</defs></svg>
+
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <path fill="#ed5933" d="M2 6.5Q2 5 3.5 5.5L12 8.6Q14.4 9.5 14.4 12V29L3.8 25.2Q2 24.6 2 22.8Z"/>
+      <path fill="#ff9764" d="M17 9.5Q17 7 19 5.8L26 2V20.2Q26 21.4 24.6 22.2L17 27Z"/>
+      <path fill="#ed5933" d="M17 12Q17 9.6 19.8 8.6L28.8 5.4Q30.4 5 30.4 6.7V22.8Q30.4 24.5 28.6 25.1L17 29Z"/>
+      <path fill="#ffe2d5" d="M17 17L30.4 12.2V15.4L17 20.3Z"/>
+    </svg><span>Folio</span>
+  </div>
+  <div class="sep"></div>
+  <div class="docname">
+    <svg width="22" height="25" viewBox="0 0 24 27" aria-hidden="true">
+      <path d="M5 2h10l6 6v15q0 2-2 2H5q-2 0-2-2V4q0-2 2-2Z" stroke="#9da1a7" fill="white" stroke-width="1.3"/>
+      <path d="M15 2v5q0 1 1 1h5" stroke="#9da1a7" fill="none" stroke-width="1.3"/>
+      <rect y="12" width="19" height="10" rx="2" fill="#e55a48"/>
+      <text y="19.5" x="2" font-size="7.1" font-weight="bold" fill="white" font-family="Arial,sans-serif">PDF</text>
+    </svg>
+    <span class="ellipsis">AURA H1 取扱説明書.pdf</span>
+    <span class="badge">サンプル</span>
+  </div>
+  <div class="top-actions">
+    <button id="help" title="使い方" data-icon="help"><span>使い方</span></button>
+    <button id="threads" title="会話一覧" data-icon="history" aria-haspopup="true"><span>会話一覧</span></button>
+    <button id="newChat" class="primary" title="新しい会話" data-icon="plus" aria-haspopup="true"><span>新しい会話</span></button>
+  </div>
+</header>
+<main class="workspace">
+  <nav class="rail" aria-label="ページ一覧">
+    <div class="railhead">ページ<button class="icon" id="hideRail" title="ページ一覧を閉じる" data-icon="panel"></button></div>
+    <div id="minis"></div>
+  </nav>
+  <section class="reader" aria-label="文書ビューア">
+    <div class="tools" role="group" aria-label="閲覧ツール">
+      <div class="group">
+        <button class="icon" id="showRail" title="ページ一覧を開く" data-icon="panel" hidden></button>
+        <button class="icon chev" id="prev" title="前のページ" data-icon="left"></button>
+        <input id="page" type="text" inputmode="numeric" value="3" aria-label="ページ番号">
+        <span class="page-total">/ &nbsp;6</span>
+        <button class="icon chev" id="next" title="次のページ" data-icon="right"></button>
+      </div>
+      <div class="group">
+        <button class="icon" id="smaller" title="縮小" data-icon="minus"></button>
+        <button id="zoom" title="表示倍率" aria-haspopup="true"></button>
+        <button class="icon" id="bigger" title="拡大" data-icon="plus"></button>
+      </div>
+      <div class="group">
+        <button class="mode" aria-pressed="true" id="text" data-icon="pointer" title="テキストを選択"><span>テキスト</span></button>
+        <button class="mode" aria-pressed="false" id="rect" data-icon="box" title="範囲選択 · ドラッグして囲む"><span>範囲選択</span></button>
+      </div>
+      <div class="group">
+        <button class="icon" id="search" title="文書内を検索" data-icon="search"></button>
+        <button class="icon" id="viewMenu" aria-haspopup="true" title="表示オプション" data-icon="dots"></button>
+        <button class="icon" id="reopen" title="会話ペインを開く" data-icon="chat" hidden></button>
+      </div>
+    </div>
+    <div class="book">
+      <div id="viewer" tabindex="0" aria-label="文書をスクロール">
+        <div id="stack">
+          <div class="sheet" data-page="1">
+            <div class="surface"><article class="paper">
+              <div class="paper-head"><b class="aura">AURA</b><span>USER GUIDE　 /　 JA</span></div>
+              <div class="cover-line"></div>
+              <h1 class="cover-title">AURA <span>H1</span></h1>
+              <p class="cover-sub">ワイヤレスヘッドホン　取扱説明書</p>
+              <div class="cover-block"><svg class="product" aria-hidden="true"><use href="#headphones"/></svg></div>
+              <h3>お使いになる前に</h3>
+              <p>本書では、AURA H1 の基本操作や接続モードの選び方を紹介します。初めて使用するときは、本機を充電してから接続先の機器を登録してください。</p>
+              <div class="folio"><span>サンプル文書　 /　 第 1 版</span><b>01</b></div>
+            </article></div>
+          </div>
+          <div class="sheet" data-page="2">
+            <div class="surface"><article class="paper">
+              <div class="lead">
+                <div class="section-num">02</div>
+                <h1>基本の操作</h1>
+                <p>右側のイヤーカップに、電源ボタン、音量ボタン、モードボタンがあります。操作に応じて確認音が鳴ります。</p>
+                <svg class="product" aria-hidden="true"><use href="#headphones"/></svg>
+              </div>
+              <h2>ボタンの使い方</h2>
+              <table>
+                <thead><tr><th>ボタン</th><th>操作</th><th>動作</th></tr></thead>
+                <tbody>
+                  <tr><td>電源</td><td>2 秒間長押し</td><td>電源のオン・オフ</td></tr>
+                  <tr><td>音量 ＋ / −</td><td>1 回押す</td><td>音量の調整</td></tr>
+                  <tr><td>モード</td><td>1 回押す</td><td>接続モードの切り替え</td></tr>
+                  <tr><td>モード</td><td>2 秒間長押し</td><td>現在のモードの読み上げ</td></tr>
+                </tbody>
+              </table>
+              <h2>目次</h2>
+              <div class="index">
+                <a href="#p3" data-jump="3">接続モードの設定<span>03</span></a>
+                <a href="#p4" data-jump="4">バッテリーと充電<span>04</span></a>
+                <a href="#p5" data-jump="5">用語解説<span>05</span></a>
+                <a href="#p6" data-jump="6">主な仕様<span>06</span></a>
+              </div>
+            </article></div>
+          </div>
+
+          <div class="sheet" data-page="3">
+            <div class="surface"><article class="paper">
+              <div class="lead">
+                <div class="section-num">03</div>
+                <h1>接続モードの設定</h1>
+                <p><span id="passage">接続モードによって、音声の遅延とバッテリーの持続時間が変わります。</span>用途に合わせて、3つのモードから選択してください。</p>
+                <svg class="product" aria-hidden="true"><use href="#headphones"/></svg>
+              </div>
+              <h2>モードの比較</h2>
+              <table class="modes" id="comparison">
+                <thead><tr><th>接続モード</th><th>音声遅延</th><th>連続再生時間</th><th>おすすめの用途</th></tr></thead>
+                <tbody>
+                  <tr><td><span style="color:#557299" data-icon="sound"></span>標準モード</td><td>約 100 ms</td><td>約 30 時間</td><td>音楽・動画の視聴</td></tr>
+                  <tr><td><span style="color:#eb682d" data-icon="bolt"></span>低遅延モード</td><td>約 40 ms</td><td>約 18 時間</td><td>ゲーム・映像編集</td></tr>
+                  <tr><td><span style="color:#319265" data-icon="leaf"></span>省電力モード</td><td>約 200 ms</td><td>約 45 時間</td><td>移動中・長時間の使用</td></tr>
+                </tbody>
+              </table>
+              <p class="note">※ 連続再生時間は、音量を 50% に設定した場合の目安です。</p>
+              <h2>モードの切り替え方</h2>
+              <ol id="steps">
+                <li>本機の電源を入れ、接続先の機器とペアリングします。</li>
+                <li>右側のイヤーカップにあるモードボタンを 1 回押します。</li>
+                <li>押すたびに、標準 → 低遅延 → 省電力の順で切り替わります。<br>音声ガイダンスで、選択したモードを確認してください。</li>
+              </ol>
+              <aside data-icon="info"><div><b>ヒント</b>電源を切っても、最後に選択した接続モードが記憶されます。現在の設定を確認するには、モードボタンを 2 秒間長押ししてください。</div></aside>
+            </article></div>
+          </div>
+          <div class="sheet" data-page="4">
+            <div class="surface"><article class="paper">
+              <div class="lead compact">
+                <div class="section-num">04</div>
+                <h1>バッテリーと充電</h1>
+                <p>充電ケースは不要です。付属の USB Type-C ケーブルを使って、本機の充電端子とお手持ちの USB 電源を接続します。</p>
+              </div>
+              <h2>連続再生時間の目安</h2>
+              <div class="chart" id="battery">
+                <div class="chart-row"><b>標準モード</b><i style="width:225px;background:#637c9f"></i><strong>30 時間</strong></div>
+                <div class="chart-row"><b>低遅延モード</b><i style="width:135px;background:#e97a44"></i><strong>18 時間</strong></div>
+                <div class="chart-row"><b>省電力モード</b><i style="width:337.5px;background:#429374"></i><strong>45 時間</strong></div>
+              </div>
+              <p>音量 50% で連続再生した場合、最も長く使えるのは省電力モードです。使用する機器や周囲の電波環境によって、再生時間は変わります。</p>
+              <h2>充電ランプの見方</h2>
+              <table>
+                <thead><tr><th>ランプ</th><th>状態</th><th>操作</th></tr></thead>
+                <tbody>
+                  <tr><td>オレンジ点灯</td><td>充電中</td><td>そのまま充電を続けます。</td></tr>
+                  <tr><td>消灯</td><td>充電完了</td><td>ケーブルを取り外します。</td></tr>
+                </tbody>
+              </table>
+              <aside data-icon="alert" id="warning"><div><b>使用上の注意</b>充電中は、すべての接続モードで音声の再生とモードの切り替えができません。ケーブルを取り外してから電源を入れ直してください。</div></aside>
+            </article></div>
+          </div>
+          <div class="sheet" data-page="5">
+            <div class="surface"><article class="paper">
+              <div class="lead compact">
+                <div class="section-num">05</div><h1>用語解説</h1>
+                <p>本書の設定表に登場する用語と、数値の読み方を説明します。</p>
+              </div>
+              <dl>
+                <dt id="delay">音声遅延（レイテンシー）</dt>
+                <dd>接続先の機器から音声を送ってから、ヘッドホンで音が聞こえるまでの時間です。単位は ms（ミリ秒）で、数値が小さいほど、画面の動きと音のずれが少なくなります。</dd>
+                <dt>連続再生時間</dt>
+                <dd>バッテリーが満充電の状態から、音声を途切れずに再生できる時間の目安です。本書の比較は、音量 50% の条件で行っています。</dd>
+                <dt>低遅延モード</dt>
+                <dd>音声データの送信間隔を短くして、音の遅れを抑えます。ゲームや映像編集に適していますが、標準モードよりも消費電力が増えます。</dd>
+                <dt>省電力モード</dt>
+                <dd>音声データをまとめて送ることで通信回数を減らします。電池は長持ちしますが、音声の遅延は大きくなります。</dd>
+                <dt>ペアリング</dt>
+                <dd>本機とスマートフォンなどを無線で接続するために、お互いの機器情報を登録する操作です。</dd>
+              </dl>
+            </article></div>
+          </div>
+          <div class="sheet" data-page="6">
+            <div class="surface"><article class="paper">
+              <div class="lead compact">
+                <div class="section-num">06</div><h1>主な仕様</h1>
+                <p>ワイヤレスヘッドホン　AURA H1</p>
+              </div>
+              <h2>本体</h2>
+              <table class="spec" id="spec">
+                <tbody>
+                  <tr><td>型式</td><td>密閉型、オーバーイヤー</td></tr>
+                  <tr><td>質量</td><td>約 245 g</td></tr>
+                  <tr><td>充電端子</td><td>USB Type-C</td></tr>
+                  <tr><td>充電時間</td><td>約 2 時間</td></tr>
+                  <tr><td>連続再生時間</td><td>最大約 45 時間（省電力モード）</td></tr>
+                  <tr><td>通信距離</td><td>見通し約 10 m</td></tr>
+                  <tr><td>接続モード</td><td>標準、低遅延、省電力</td></tr>
+                </tbody>
+              </table>
+              <h2>付属品</h2>
+              <p>USB Type-C ケーブル（約 1 m）、キャリングケース、クイックスタートガイド、取扱説明書（本書）</p>
+              <aside data-icon="info"><div>この取扱説明書はビューアの操作確認用に作成した架空の文書です。実在する製品の仕様や測定結果を示すものではありません。</div></aside>
+            </article></div>
+          </div>
+        </div>
+      </div>
+      <button id="back" data-icon="back" hidden><span>元の位置に戻る</span></button>
+    </div>
+  </section>
+
+  <aside class="chat" aria-label="会話ペイン">
+    <div id="splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-label="会話ペインの幅" title="ドラッグまたは左右キーで幅を調整"></div>
+    <div class="panelhead" data-icon="chat">
+      会話 <span class="badge" title="サンプル文書に合わせた固定の回答を表示します。外部には送信されません。">模擬回答</span>
+      <button class="icon" id="close" title="会話ペインを閉じる" data-icon="x"></button>
+    </div>
+    <div class="tab-strip" id="tabStrip">
+      <button class="icon" id="tabsLeft" title="左のタブを表示" data-icon="left"></button>
+      <div role="tablist" aria-label="会話の分岐" id="branchTabs"></div>
+      <button class="icon" id="tabsRight" title="右のタブを表示" data-icon="right"></button>
+    </div>
+    <div class="feed" id="feed" role="tabpanel" aria-label="現在の会話" tabindex="0"></div>
+    <form class="composer" id="composer">
+      <div class="field">
+        <div id="branchBar" class="branch-bar" hidden>
+          <span class="grow ellipsis"></span>
+          <button class="icon" type="button" id="cancel" title="取り消して元の会話に戻る" data-icon="x"></button>
+        </div>
+        <textarea id="question" aria-label="質問を入力" rows="1" placeholder="質問を入力…" title="Enter で送信、Shift + Enter で改行"></textarea>
+        <div class="field-tools">
+          <button type="button" id="scope" title="回答で参照する範囲" aria-haspopup="true"></button>
+          <button class="primary" type="submit" id="send" aria-label="送信" title="送信（Enter）" data-icon="up"></button>
+        </div>
+      </div>
+    </form>
+  </aside>
+</main>
+<div id="selectBar" role="group" aria-label="選択した箇所の操作" hidden>
+  <button class="primary" data-prompt="質問" data-icon="chat">質問</button>
+  <button data-prompt="訳す" data-icon="lang">訳す</button>
+  <button data-prompt="要約" data-icon="summary">要約</button>
+  <button data-prompt="解説" data-icon="idea">解説</button>
+</div>
+<div id="menu" hidden></div>
+<div id="searchBox" hidden>
+  <input type="search" aria-label="検索する文字列" placeholder="文書内を検索">
+  <span id="count"></span>
+  <button class="icon" data-icon="left" title="前の一致" id="prevMatch"></button>
+  <button class="icon" data-icon="right" title="次の一致" id="nextMatch"></button>
+  <button class="icon" data-icon="x" title="検索を閉じる" id="dismissSearch"></button>
+</div>
+<dialog id="guide">
+  <div class="dialoghead">Folio の使い方<button class="icon" title="閉じる" data-icon="x" data-dismiss></button></div>
+  <ol>
+    <li>本文をドラッグして選ぶか、上部の「範囲選択」で表を囲みます。近くに出る「質問」を押して、右側で内容を確認してから送信します。</li>
+    <li>「ここから分岐」を押すと、その発言までの履歴を引き継いだタブが開きます。「メイン」や「分岐 1」などのタブで会話を切り替えます。続けて質問するときは、そのまま入力して送信します。</li>
+    <li>別の箇所からも質問してみてください。紙面の吹き出しや「会話一覧」から元の会話を開けます。</li>
+    <li>回答の出典を開いた後は「元の位置に戻る」で読んでいた場所へ戻れます。</li>
+    <li>右側の境界線を左右にドラッグして幅を調整できます。閉じた会話はツールバーの吹き出しで再表示できます。</li>
+  </ol>
+  <p>この試作は架空の説明書と模擬回答を使います。外部への送信はありません。ページを再読み込みすると最初の状態に戻ります。</p>
+</dialog>
+<dialog id="detail">
+  <div class="dialoghead">選択範囲のプレビュー<button class="icon" title="閉じる" data-icon="x" data-dismiss></button></div>
+  <div id="fullCrop"></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+'use strict';
+const $ = (selector, parent = document) => parent.querySelector(selector);
+const $$ = (selector, parent = document) => Array.from(parent.querySelectorAll(selector));
+const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+const icons = {
+  help:'M9.2 9a2.85 2.85 0 1 1 4.3 2.4c-1.3.7-1.5 1.2-1.5 2.2M12 17h.01 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
+  history:'M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3.5 2',
+  plus:'M5 12h14M12 5v14',minus:'M5 12h14',
+  panel:'M5 3.5h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2ZM9 4v16',
+  left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',down:'M6 9l6 6 6-6',up:'M12 20V4m-7 7 7-7 7 7',
+  pointer:'M4 3l16 10-7 1-4 7Z',
+  box:'M3 7V5a2 2 0 0 1 2-2h2m3 0h4m3 0h2a2 2 0 0 1 2 2v2m0 3v4m0 3v2a2 2 0 0 1-2 2h-2m-3 0h-4m-3 0H5a2 2 0 0 1-2-2v-2m0-3v-4',
+  search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5',
+  dots:'M5 12h.1m6.9 0h.1m6.9 0h.1',
+  chat:'M5.5 4h13A2.5 2.5 0 0 1 21 6.5v9a2.5 2.5 0 0 1-2.5 2.5H9l-5.8 3V6.5A2.5 2.5 0 0 1 5.5 4Z',
+  pin:'M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-5.5 3V7A3 3 0 0 1 6 4ZM8 9h8m-8 4h5',
+  sound:'M3 10v4m4.5-8v12M12 3v18m4.5-15v12m4.5-8v4',
+  bolt:'M13.5 2 4 14h7l-1 8 10-13h-7.5Z',
+  leaf:'M19.5 3C15 7 7 3 4.5 11a6.9 6.9 0 0 0 9.5 8c5.5-2 7.5-10 5.5-16ZM3 21l11-10',
+  info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 11v5m0-9h.01',
+  alert:'M10.3 4.2 2.2 18A2 2 0 0 0 4 21h16a2 2 0 0 0 1.8-3L13.7 4.2a2 2 0 0 0-3.4 0ZM12 10v4m0 3h.01',
+  back:'M9 4 3 10l6 6m-6-6h11a6 6 0 0 1 6 6v3',
+  x:'M6 6l12 12M6 18 18 6',
+  go:'M6 18 18 6M7 6h11v11',
+  locate:'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0ZM12 2v4m0 12v4M2 12h4m12 0h4m-8 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+  lang:'M2 5h12M8 2v3m4 0c-1 6-4 10-10 13m3-9c1 3 3 5 6 7m1 5 5-12 5 12m-8-4h6',
+  summary:'M3 5h18M3 10h15M3 15h18M3 20h12',
+  idea:'M9 21h6m-6-4c0-3-4-3.5-4-8a7 7 0 0 1 14 0c0 4.5-4 5-4 8Z',
+  branch:'M6 8v8m0 0c1-6 12 0 12-8M9 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM9 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM21 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
+  copy:'M10 9h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM5 15H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2h9a1 1 0 0 1 1 1v2',
+  check:'M4 12.5 9 18 20 6',doc:'M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6m-6 4h5',
+  book:'M12 6C9 4 6 4 2 4.5v14C6 18 9 18 12 20c3-2 6-2 10-1.5v-14C18 4 15 4 12 6Zm0 0v14',
+  quote:'M10 5H7a4 4 0 0 0-4 4v9h7v-7H6V9a1 1 0 0 1 1-1h3Zm11 0h-3a4 4 0 0 0-4 4v9h7v-7h-4V9a1 1 0 0 1 1-1h3Z',
+  spark:'M10 3C11 10 12 11 19 12C12 13 11 14 10 21C9 14 8 13 1 12C8 11 9 10 10 3ZM19 1C19.5 4 20 4.5 23 5C20 5.5 19.5 6 19 9C18.5 6 18 5.5 15 5C18 4.5 18.5 4 19 1Z',
+  ask:'M4 5v6a3 3 0 0 0 3 3h13m-5-5 5 5-5 5',
+  width:'M3 4v16M21 4v16M6 12h12M9 9l-3 3 3 3m6-6 3 3-3 3'
+};
+function icon(name, extra = '') {
+  const fill = ['spark','quote'].includes(name) ? 'currentColor' : 'none';
+  return '<svg viewBox="0 0 24 24" aria-hidden="true" class="ico i-'+name+' '+extra+'"><path d="'+icons[name]+'" fill="'+fill+'" stroke-width="'+(name==='dots'?3.5:name==='quote'?0:1.8)+'"/></svg>';
+}
+$$('[data-icon]').forEach(el => {
+  el.insertAdjacentHTML('afterbegin',icon(el.dataset.icon));
+  if (el.title) el.setAttribute('aria-label',el.title);
+});
+
+
+const viewer = $('#viewer'), reader = $('.reader'), rail = $('.rail'), pane = $('.chat');
+const sheets = $$('.sheet'), papers = sheets.map(sheet => $('.paper',sheet));
+const feed = $('#feed'), question = $('#question'), selectBar = $('#selectBar');
+const mobile = matchMedia('(max-width:860px)'), overlayRail = matchMedia('(max-width:1080px)');
+const W = papers[0].offsetWidth, H = papers[0].offsetHeight;
+const titles = ['表紙','基本の操作','接続モードの設定','バッテリーと充電','用語解説','主な仕様'];
+const pageOf = element => Number(element.closest('.sheet').dataset.page);
+const escapeHTML = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let toastTimer;
+function toast(message) {
+  clearTimeout(toastTimer);
+  $('#toast').textContent = message;
+  $('#toast').hidden = false;
+  toastTimer = setTimeout(()=>$('#toast').hidden=true,2200);
+}
+function paperCopy(p) {
+  const copy = papers[p-1].cloneNode(true);
+  copy.setAttribute('aria-hidden','true');
+  copy.inert = true;
+  $$('[id]',copy).forEach(el=>el.removeAttribute('id'));
+  return copy;
+}
+sheets.forEach((sheet,i)=>{
+  const number = String(i+1).padStart(2,'0');
+  sheet.setAttribute('aria-label',(i+1)+'ページ '+titles[i]);
+  if (i>0) {
+    papers[i].insertAdjacentHTML('afterbegin','<div class="paper-head"><b class="aura">AURA<em>H1</em></b><span>ワイヤレスヘッドホン　 /　 取扱説明書</span></div>');
+    papers[i].insertAdjacentHTML('beforeend','<div class="folio"><span>AURA H1　/　取扱説明書</span><b>'+number+'</b></div>');
+  }
+  sheet.insertAdjacentHTML('beforeend','<div class="annotations"></div>');
+  const mini = document.createElement('button');
+  mini.className='mini';
+  mini.title=(i+1)+'ページ '+titles[i];
+  mini.setAttribute('aria-label',mini.title);
+  mini.innerHTML='<span class="thumb"></span><span>'+(i+1)+'</span><span class="mini-dot" hidden></span>';
+  $('.thumb',mini).append(paperCopy(i+1));
+  mini.onclick=()=>{
+    if (overlayRail.matches) showRail(false);
+    goPage(i+1);
+  };
+  $('#minis').append(mini);
+});
+const minis = $$('.mini');
+let page = 3, zoomMode = 'auto', scale = 1, metrics;
+let historyStack = [], refTarget = null, refTimeout, showMarks = true;
+let pending = null, mode = 'text', drawing = null;
+let threads = [], current = null, draft = null;
+let matches = [], matchIndex = -1;
+
+function updatePage(p, force=false) {
+  if (page===p && !force) return;
+  page=p;
+  if (document.activeElement!==$('#page')) $('#page').value=p;
+  $('#prev').disabled=p===1;
+  $('#next').disabled=p===sheets.length;
+  minis.forEach((el,i)=>{
+    if (i===p-1) el.setAttribute('aria-current','page');
+    else el.removeAttribute('aria-current');
+  });
+  const mini = minis[p-1], parent = $('#minis');
+  if (!rail.hidden) {
+    const r = mini.getBoundingClientRect(), b = parent.getBoundingClientRect();
+    if (r.top<b.top+5) parent.scrollTop+=r.top-b.top-8;
+    else if (r.bottom>b.bottom-5) parent.scrollTop+=r.bottom-b.bottom+8;
+  }
+}
+function setCurrentPage() {
+  const line = viewer.scrollTop+Math.min(viewer.clientHeight*.38,H*scale*.65);
+  let i = 0;
+  while(i+1<sheets.length && sheets[i+1].offsetTop<=line) i++;
+  updatePage(i+1);
+}
+function goPage(p) {
+  if (!Number.isInteger(p) || p<1 || p>sheets.length) return;
+  viewer.scrollTop=sheets[p-1].offsetTop-metrics.pad;
+  updatePage(p,true);
+}
+// Save a point in the paper under the upper third of the viewport. Gaps
+// between sheets stay in screen pixels at every zoom.
+function readingPoint() {
+  if (!metrics) return null;
+  const {width,height,top,scale:s,left} = metrics;
+  const dy = height*.36, y = viewer.scrollTop+dy;
+  const i = Math.max(0,top.findLastIndex(t=>t<=y));
+  const aligned=Math.abs(viewer.scrollTop-top[page-1]+metrics.pad)<1;
+  return {i,y:(y-top[i])/s,x:(viewer.scrollLeft+width/2-left)/s,from:page,aligned};
+}
+function restorePoint(point) {
+  if (!point) return;
+  viewer.scrollTop=point.aligned?metrics.top[point.from-1]-metrics.pad:
+    metrics.top[point.i]+point.y*scale-metrics.height*.36;
+  viewer.scrollLeft=metrics.left+point.x*scale-metrics.width/2;
+  setCurrentPage();
+}
+function layout(point=readingPoint()) {
+  const width=viewer.clientWidth, height=viewer.clientHeight;
+  const oldScale=scale;
+  reader.classList.toggle('tight',width<630);
+  reader.classList.toggle('tiny',width<488);
+  reader.classList.toggle('show-rect-label',width>=538 && width<630);
+  const pad = width<510 ? 10 : width<720 ? 16 : 22;
+  const fit=(width-pad*2-6)/W;
+  scale=zoomMode==='auto' ? Math.min(1,fit) : zoomMode==='width' ? fit :
+    zoomMode==='page' ? Math.min(fit,(height-2*pad)/H) : zoomMode;
+  scale=clamp(scale,.21,3);
+  $('#stack').style.padding=pad+'px';
+  sheets.forEach((sheet,i)=>{
+    sheet.style.width=W*scale+'px';
+    sheet.style.height=H*scale+'px';
+    papers[i].style.transform='scale('+scale+')';
+  });
+  const stack=$('#stack').getBoundingClientRect();
+  const top=sheets.map(s=>s.getBoundingClientRect().top-stack.top);
+  metrics={width,height,scale,pad,left:sheets[0].getBoundingClientRect().left-stack.left,top};
+  $('#zoom').innerHTML=Math.round(scale*100)+'%'+icon('down');
+  $('#smaller').disabled=scale<=.3;
+  $('#bigger').disabled=scale>=3;
+  if (!rail.hidden) {
+    const w=rail.clientWidth>120?87:75;
+    $$('.thumb').forEach(el=>{
+      el.style.width=w+'px';
+      el.style.height=Math.round(w*H/W)+'px';
+      el.firstElementChild.style.transform='scale('+w/W+')';
+    });
+  }
+  restorePoint(point);
+  updatePage(page,true);
+  if (scale!==oldScale && threads.length>1) paint();
+  repositionFloating();
+}
+function setZoom(value) {
+  const point=readingPoint();
+  zoomMode=value;
+  layout(point);
+  if(value==='page') goPage(point.from);
+}
+function showRail(show) {
+  const point=readingPoint();
+  rail.hidden=!show;
+  $('#showRail').hidden=show && !overlayRail.matches;
+  layout(point);
+}
+$('#hideRail').onclick=()=>showRail(false);
+$('#showRail').onclick=()=>showRail(rail.hidden);
+$('#prev').onclick=()=>goPage(page-1);
+$('#next').onclick=()=>goPage(page+1);
+$('#page').onfocus=e=>e.target.select();
+$('#page').onblur=e=>{goPage(Number(e.target.value));e.target.value=page};
+$('#page').onkeydown=e=>{
+  if (e.key==='Enter') e.target.blur();
+  if (e.key==='Escape') {e.target.value=page;e.target.blur()}
+};
+$('#smaller').onclick=()=>setZoom(clamp((Math.ceil(scale*10-0.001)-1)/10,.3,3));
+$('#bigger').onclick=()=>setZoom(clamp((Math.floor(scale*10+0.001)+1)/10,.3,3));
+viewer.addEventListener('scroll',()=>{
+  setCurrentPage();
+  if (pending) positionSelection();
+},{passive:true});
+function showPane(show) {
+  if (show===!pane.hidden) return;
+  const point=readingPoint();
+  if (show && overlayRail.matches) rail.hidden=true;
+  pane.hidden=!show;
+  $('#reopen').hidden=show;
+  layout(point);
+  if (show) fitCrops();
+}
+$('#close').onclick=()=>showPane(false);
+$('#reopen').onclick=()=>showPane(true);
+const splitter=$('#splitter');
+function changeWidth(w,point=readingPoint()) {
+  const max=Math.min(innerWidth-(rail.hidden || overlayRail.matches ? 0 : rail.offsetWidth)-418,760);
+  const actual=clamp(w,334,max);
+  pane.style.width=actual+'px';
+  splitter.setAttribute('aria-valuenow',actual);
+  layout(point);
+  fitCrops();
+}
+let resizeAnchor=null;
+splitter.onpointerdown=e=>{
+  if(e.button!==0) return;
+  e.preventDefault();
+  closeMenu();
+  resizeAnchor=readingPoint();
+  document.body.classList.add('resizing');
+  splitter.setPointerCapture(e.pointerId);
+};
+splitter.onpointermove=e=>{if(resizeAnchor) changeWidth(innerWidth-e.clientX,resizeAnchor)};
+splitter.onlostpointercapture=()=>{
+  resizeAnchor=null;
+  document.body.classList.remove('resizing');
+};
+splitter.onkeydown=e=>{
+  if(!['ArrowLeft','ArrowRight'].includes(e.key)) return;
+  e.preventDefault();
+  changeWidth(pane.offsetWidth+(e.key==='ArrowLeft'?24:-24));
+};
+splitter.ondblclick=()=>{pane.style.width=''; layout(); fitCrops()};
+
+
+function pageBox(p,r) {
+  const paper=papers[p-1].getBoundingClientRect();
+  return {p,x:(r.left-paper.left)/scale,y:(r.top-paper.top)/scale,w:r.width/scale,h:r.height/scale};
+}
+function textOrigin(range) {
+  const boxes=[];
+  const text=range.toString().trim();
+  if (!text) return null;
+  const bounds=papers.map(p=>p.getBoundingClientRect());
+  for (const r of range.getClientRects()) {
+    if (r.width<1 || r.height<1) continue;
+    const i=bounds.findIndex(b=>r.top>=b.top-1 && r.bottom<=b.bottom+1);
+    if (i<0) continue;
+    const b=pageBox(i+1,r);
+    const last=boxes.at(-1);
+    if (last && b.p===last.p && Math.abs(last.y-b.y)<2 && Math.abs(last.x+last.w-b.x)<2) last.w+=b.w;
+    else if (!last || last.p!==b.p || b.x<last.x-1 || b.y<last.y-1 ||
+             b.x+b.w>last.x+last.w+1 || b.y+b.h>last.y+last.h+1) boxes.push(b);
+  }
+  return boxes.length?{type:'text',text,p:boxes[0].p,boxes}:null;
+}
+function zone(box,className) {
+  const el=document.createElement('div');
+  el.className='hit '+className;
+  el.style.cssText='left:'+box.x/W*100+'%;top:'+box.y/H*100+'%;width:'+box.w/W*100+'%;height:'+box.h/H*100+'%';
+  $('.annotations',sheets[box.p-1]).append(el);
+  return el;
+}
+function drawOrigin(origin,cls) {
+  for (const box of origin.boxes) zone(box,cls+(origin.type==='rect'?' rect':''));
+}
+function paint() {
+  $$('.annotations').forEach(layer=>layer.replaceChildren());
+  const occupied = sheets.map(()=>[]);
+  for (const [i,mini] of minis.entries()) {
+    $('.mini-dot',mini).hidden=!showMarks || !threads.some(t=>t.origin.p===i+1);
+  }
+  if (showMarks) for (const thread of threads) {
+    const o=thread.origin;
+    if (o.type==='doc') continue;
+    const active=thread===current && !draft;
+    drawOrigin(o,active?'active':'');
+    const first=o.boxes[0] || {p:o.p,x:0,y:36,w:1,h:24};
+    const side=o.type==='rect' && first.x>55 ? 'left' : o.type==='rect' ? 'right':'left';
+    const x=side==='left' ? 30 : W-30;
+    const spacing=32/scale;
+    let y=clamp(first.y+Math.min(first.h/2,29/scale),spacing*.5,H-spacing*.5);
+    // Keep several conversations at the same selection individually clickable.
+    const taken=occupied[o.p-1];
+    for (let i=0;i<=taken.length && taken.some(v=>Math.abs(v-y)<spacing-0.5);i++) {
+      y+=spacing;
+      if (y>H-spacing*.5) y=spacing*.5;
+    }
+    taken.push(y);
+    const pin=document.createElement('button');
+    pin.className='pin'+(active?' active':'');
+    pin.title='会話を開く　'+thread.root.text;
+    pin.setAttribute('aria-label',pin.title);
+    pin.style.cssText='left:'+x/W*100+'%;top:'+y/H*100+'%';
+    pin.innerHTML=icon('pin');
+    pin.onclick=()=>openThread(thread,false);
+    $('.annotations',sheets[o.p-1]).append(pin);
+  }
+  if (draft && !pending) drawOrigin(draft,'pending');
+  if (pending && pending.type==='rect') drawOrigin(pending,'pending');
+  if (matches[matchIndex]) drawOrigin(matches[matchIndex],'search-hit');
+  if (refTarget) zone(refTarget,'destination');
+}
+function rememberLocation() {
+  historyStack.push(readingPoint());
+  $('#back').hidden=false;
+  $('#back span').textContent='元の位置に戻る（p.'+historyStack.at(-1).from+'）';
+}
+function flash(box) {
+  clearTimeout(refTimeout);
+  refTarget=box;
+  paint();
+  if (box) refTimeout=setTimeout(()=>{
+    refTarget=null;
+    $$('.destination').forEach(el=>el.remove());
+  },3000);
+}
+function returnToReading() {
+  if (!historyStack.length) return;
+  restorePoint(historyStack.pop());
+  flash(null);
+  $('#back').hidden=!historyStack.length;
+  if (historyStack.length) $('#back span').textContent='元の位置に戻る（p.'+historyStack.at(-1).from+'）';
+}
+$('#back').onclick=returnToReading;
+function scrollToBox(box) {
+  const y=metrics.top[box.p-1]+box.y*scale;
+  const inset=Math.min(box.y*scale+metrics.pad,Math.max(30,(viewer.clientHeight-box.h*scale)*.34));
+  viewer.scrollTop=y-inset;
+  viewer.scrollLeft=metrics.left+(box.x+box.w*.5)*scale-metrics.width/2;
+  setCurrentPage();
+}
+function navigate(p,box) {
+  rememberLocation();
+  if (mobile.matches) showPane(false);
+  if (box) scrollToBox(box);
+  else goPage(p);
+  flash(box);
+}
+function locate(o) {
+  if(!o.p) return;
+  navigate(o.p,o.boxes[0]);
+}
+viewer.onclick=e=>{
+  const link=e.target.closest('[data-jump]');
+  if(link) { e.preventDefault();navigate(Number(link.dataset.jump)) }
+};
+
+// The browser still owns normal selection and copying. Only the rectangle tool captures a pointer.
+function resetSelection(clearRange=true) {
+  const redraw=pending?.type==='rect';
+  pending=null;
+  selectBar.hidden=true;
+  $('#back').classList.remove('above');
+  if (clearRange && viewer.contains(getSelection().anchorNode)) getSelection().removeAllRanges();
+  if(redraw) paint();
+}
+function setMode(next) {
+  resetSelection();
+  mode=next;
+  $('#text').setAttribute('aria-pressed',mode==='text');
+  $('#rect').setAttribute('aria-pressed',mode==='rect');
+  viewer.classList.toggle('region',mode==='rect');
+}
+$('#text').onclick=()=>setMode('text');
+$('#rect').onclick=()=>setMode(mode==='rect'?'text':'rect');
+function positionSelection() {
+  if(!pending) return;
+  const bounds=viewer.getBoundingClientRect();
+  const visible=pending.boxes.map(b=>{
+    const r=papers[b.p-1].getBoundingClientRect();
+    return {left:r.left+b.x*scale,top:r.top+b.y*scale,right:r.left+(b.x+b.w)*scale,bottom:r.top+(b.y+b.h)*scale};
+  }).filter(r=>r.top<bounds.bottom && r.bottom>bounds.top && r.right>bounds.left && r.left<bounds.right);
+  selectBar.hidden=!visible.length;
+  $('#back').classList.toggle('above',!!visible.length && visible.at(-1).bottom>bounds.bottom-125);
+  if (!visible.length) return;
+  const x=(Math.min(...visible.map(b=>b.left))+Math.max(...visible.map(b=>b.right)))/2;
+  const t=visible[0].top, b=visible.at(-1).bottom, h=selectBar.offsetHeight;
+  const y=(b+h+11>bounds.bottom && t-h-9>bounds.top)?t-h-9:b+9;
+  selectBar.style.left=clamp(x-selectBar.offsetWidth/2,bounds.left+4,bounds.right-selectBar.offsetWidth-4)+'px';
+  selectBar.style.top=clamp(y,bounds.top+4,bounds.bottom-h-5)+'px';
+}
+function readSelection() {
+  const sel=getSelection();
+  if (mode!=='text'||!sel.rangeCount||sel.isCollapsed||
+      !viewer.contains(sel.anchorNode)||!viewer.contains(sel.focusNode)) return;
+  pending=textOrigin(sel.getRangeAt(0));
+  if (pending) positionSelection();
+}
+function boxPoint(sheet,e) {
+  const r=sheet.getBoundingClientRect();
+  return {x:clamp((e.clientX-r.left)/scale,0,W),y:clamp((e.clientY-r.top)/scale,0,H)};
+}
+viewer.addEventListener('pointerdown',e=>{
+  const sheet=e.target.closest('.sheet');
+  if (mode!=='rect'||e.button!==0||!sheet) return;
+  e.preventDefault();
+  sheet.setPointerCapture(e.pointerId);
+  drawing={sheet,id:e.pointerId,start:boxPoint(sheet,e)};
+});
+function dragBox(e) {
+  const {sheet,start}=drawing;
+  const {x,y}=boxPoint(sheet,e);
+  return {p:Number(sheet.dataset.page),x:Math.min(x,start.x),y:Math.min(y,start.y),
+    w:Math.abs(x-start.x),h:Math.abs(y-start.y)};
+}
+// At high zoom the far edge of a table can be outside the viewport.
+function extendBox() {
+  if (!drawing?.pointer) return;
+  const {pointer,sheet}=drawing;
+  const view=viewer.getBoundingClientRect(), r=sheet.getBoundingClientRect();
+  const speed=(x,start,end,min,max)=>{
+    if(x<start+14 && min<start) return -Math.min(12,start-min,(start+14-x)/2);
+    if(x>end-14 && max>end) return Math.min(12,max-end,(x-end+14)/2);
+    return 0;
+  };
+  const dx=speed(pointer.clientX,view.left,view.right,r.left,r.right);
+  const dy=speed(pointer.clientY,view.top,view.bottom,r.top,r.bottom);
+  if(dx || dy) viewer.scrollBy(dx,dy);
+  $('.hit.preview')?.remove();
+  zone(dragBox(pointer),'preview');
+  if(Math.abs(dx)>=1 || Math.abs(dy)>=1) drawing.frame=requestAnimationFrame(extendBox);
+}
+viewer.addEventListener('pointermove',e=>{
+  if(drawing?.id!==e.pointerId) return;
+  cancelAnimationFrame(drawing.frame);
+  drawing.pointer=e;
+  extendBox();
+});
+document.addEventListener('pointerup',e=>{
+  if (drawing?.id===e.pointerId) {
+    const box=dragBox(e);
+    drawing=null;
+    $('.hit.preview')?.remove();
+    if(box.w*scale<6 || box.h*scale<6) return;
+    pending={type:'rect',p:box.p,boxes:[box]};
+    paint();
+    positionSelection();
+  } else if (viewer.contains(e.target) && !e.target.closest('.pin')) {
+    requestAnimationFrame(readSelection);
+  }
+});
+document.addEventListener('pointercancel',()=>{drawing=null;$('.hit.preview')?.remove()});
+document.addEventListener('keyup',e=>{if(e.shiftKey) readSelection()});
+selectBar.onpointerdown=e=>e.preventDefault();
+selectBar.onclick=e=>{
+  const action=e.target.closest('[data-prompt]')?.dataset.prompt;
+  if (!action || !pending) return;
+  const prompts={質問:'',訳す:'選択箇所を英語に訳してください。',要約:'選択箇所を要約してください。',解説:'選択箇所をわかりやすく解説してください。'};
+  startDraft(pending,prompts[action]);
+};
+
+
+// A small local answer bank. Only nodes on the path to the chosen parent
+// are consulted. No text, clipped content or questions leave this page.
+const sources = {
+  basics:[2,'基本の操作'], modes:[3,'モードの比較','#comparison'],steps:[3,'切り替え方','#steps'],
+  battery:[4,'再生時間','#battery'], warning:[4,'使用上の注意','#warning'],
+  terms:[5,'用語解説','#delay'],spec:[6,'主な仕様','#spec']
+};
+const compareQ='低遅延モードと省電力モードの違いは？';
+const batteryQ='電池を長持ちさせたい場合は？';
+const howQ='モードを切り替えるには？';
+const bank={
+  compare:[
+    '主な違いは音の遅れと連続再生時間です。\n- **低遅延モード**は音の遅れを約40 msに抑えます。ゲームや映像編集に向き、約18時間再生できます。\n- **省電力モード**は約45時間再生でき、長時間の移動に向いています。音の遅れは約200 msです。',
+    ['modes','terms']],
+  power:['電池を長持ちさせるには、**省電力モード**を選んでください。音量50%で約45時間再生できます。\n音声の遅れは約200 msになるので、音楽やポッドキャストを長く聴くときに向いています。',['battery','modes']],
+  fast:['応答速度を優先するなら、**低遅延モード**がおすすめです。音声の遅延は約40 msで、標準モードの約100 msより約60 ms短くなります。\n連続再生時間の目安は約18時間です。',['modes','terms']],
+  normal:['**標準モード**の音声遅延は約100 ms、連続再生時間は約30時間です。音楽や動画を普段から楽しむときの設定です。',['modes','battery']],
+  delay:['**音声遅延**は、機器が音を送ってから耳に届くまでの時間です。1 ms は1秒の1,000分の1です。値が小さいほど、映像の動きと音が合いやすくなります。',['terms','modes']],
+  change:['本機を接続して、右のイヤーカップにある**モードボタンを1回**押します。押すたびに「標準 → 低遅延 → 省電力」の順で切り替わります。\n現在の設定は同じボタンを2秒間長押しすると、音声で確認できます。',['steps','basics']],
+  caution:['**充電中はどのモードでも再生や切り替えができません。** ケーブルを取り外してから、電源を入れ直してください。',['warning','basics']],
+  charge:['付属の**USB Type-C ケーブル**を使います。充電には約2時間かかります。充電中はオレンジのランプが点灯し、充電が終わると消灯します。',['spec','warning']],
+  specs:['本機は質量約245 gの密閉型ワイヤレスヘッドホンです。通信距離の目安は見通し約10 mで、USB Type-C 端子から充電します。',['spec','battery']],
+  guide:['AURA H1 の取扱説明書です。2ページにボタンの操作、3ページに接続モードの比較、4ページに充電方法があります。用語は5ページ、仕様は6ページで確認できます。',['basics','modes','terms']]
+};
+const pageTopics=['guide','change','compare','power','delay','specs'];
+function intersects(a,b) {
+  return a.x<b.x+b.w && b.x<a.x+a.w && a.y<b.y+b.h && b.y<a.y+a.h;
+}
+function originTopic(o) {
+  if (!o.p) return 'guide';
+  if(o.boxes.length) {
+    for (const [id,key] of [['#warning','caution'],['#steps','change'],['#battery','power']]) {
+      const el=$(id);
+      if (pageOf(el)===o.p && intersects(pageBox(o.p,el.getBoundingClientRect()),o.boxes[0])) return key;
+    }
+  }
+  if (o.p===4 && /点灯|ランプ|充電/.test(o.text||'')) return 'charge';
+  return pageTopics[o.p-1];
+}
+function mock(o,history,q,limit) {
+  const topic=originTopic(o);
+  const previous=history.filter(m=>m.role==='answer').at(-1)?.topic;
+  if (limit==='selection') {
+    let text='選択範囲内に、比較できる表の行が見つかりません。モード名から用途までを囲むと、各行の内容を確認できます。';
+    if (o.type==='text') text='選択した原文は「'+o.text+'」です。';
+    else if (o.p===3) {
+      const area=o.boxes[0];
+      const rows=$$('#comparison tbody tr').filter(row=>{
+        const b=pageBox(3,row.getBoundingClientRect());
+        return area.x<=b.x && area.y<=b.y && area.x+area.w>=b.x+b.w && area.y+area.h>=b.y+b.h;
+      });
+      if (rows.length) text=rows.map(row=>{
+        const [name,delay,time,use]=Array.from(row.cells,cell=>cell.textContent.trim());
+        return '- **'+name+'**　音の遅れは'+delay+'、連続再生は'+time+'です。'+use+'に向いています。';
+      }).join('\n');
+    } else text='この切り抜きだけでは説明できる情報が足りません。別のページは参照していません。';
+    return {text,refs:['origin'],topic};
+  }
+  if (/訳し|訳す|英語|翻訳/.test(q)) {
+    const translations={
+      compare:'The connection mode affects audio latency and battery life. Choose from three modes to suit your needs.',
+      caution:'During charging, playback and mode switching are unavailable in all connection modes. Disconnect the cable and turn the headphones on again.',
+      change:'Press the mode button on the right earcup to cycle through Standard, Low Latency and Power Saving.',
+      power:'In Power Saving mode, you can listen for about 45 hours at 50% volume.',
+      delay:'Audio latency is the time between sending audio from your device and hearing it through the headphones.',
+      guide:'AURA H1 wireless headphones — User guide', specs:'The headphones weigh about 245 g and charge via USB Type-C.', charge:'The lamp lights up orange during charging.'
+    };
+    return {text:'この節の英訳例\n'+translations[topic],topic,refs:['origin']};
+  }
+  let key=topic;
+  if (/違い|違う|比較|どう違|比べ|二つ|2つ|一覧|どれ/.test(q)) key='compare';
+  else if (/充電時間|満充電|充電方法|ランプ|充電する|何時間かか/.test(q)) key='charge';
+  else if (/充電中|注意|ケーブル|当てはま/.test(q)) key='caution';
+  else if (/切り替え|変更|操作|設定する|ボタン|切替/.test(q)) key='change';
+  else if (/音声遅延とは|遅延って|レイテンシ|用語|msとは/.test(q)) key='delay';
+  else if (/応答|反応|速度|速さ|ゲーム|低遅延|遅れ|映像/.test(q)) key='fast';
+  else if (/標準/.test(q)) key='normal';
+  else if (/長持ち|電池|バッテリ|省電力|長時間|再生時間/.test(q)) key='power';
+  else if (/仕様|重さ|質量|距離/.test(q)) key='specs';
+  else if (previous && /それ|その|もう少し|詳し|このモード|弱点|ほかに/.test(q)) key=previous;
+  else if (/文書全体|目次/.test(q)) key='guide';
+  if (limit==='page') {
+    const summaries=[
+      'AURA H1 はワイヤレスヘッドホンです。初めて使用する前に本体を充電し、接続先の機器を登録してください。',
+      '電源は2秒間長押しします。モードボタンは1回押すと切り替え、2秒間長押しすると現在の設定を読み上げます。',
+      bank.compare[0],
+      '省電力モードで約45時間、標準モードで約30時間、低遅延モードで約18時間再生できます。充電中は再生とモードの変更ができません。',
+      '低遅延モードは送信間隔を短くして遅れを抑えます。省電力モードは音声をまとめて送り、通信回数を減らします。',
+      bank.specs[0]
+    ];
+    return {text:summaries[o.p-1],topic,refs:['origin']};
+  }
+  const [text,refs]=bank[key];
+  return {topic:key,text,refs};
+}
+// Tabs share the messages up to the fork. Extending a tab moves only its own tip.
+function makeTab(id,tip=null,sourceId=null) {
+  return {id,tip,sourceId,firstQuestion:'',input:'',scope,scrollTop:null};
+}
+function tabName(tab) {return tab.id?'分岐 '+tab.id:'メイン'}
+function activePath() {
+  const path=[];
+  for (let m=current.active.tip;m;m=m.parent) path.push(m);
+  return path.reverse();
+}
+function addExchange(q,origin=null) {
+  if (origin) {
+    const main=makeTab(0);
+    current={origin,tabs:[main],active:main};
+    threads.push(current);
+  }
+  const tab=current.active;
+  const answer=mock(current.origin,activePath(),q,scope);
+  const user={role:'user',text:q,parent:tab.tip,children:[],tabId:tab.id};
+  if (tab.tip) tab.tip.children.push(user);
+  else current.root=user;
+  tab.tip={role:'answer',...answer,parent:user,children:[],tabId:tab.id};
+  user.children.push(tab.tip);
+  tab.firstQuestion ||= q;
+  tab.input='';
+}
+
+const tabList=$('#branchTabs'), tabStrip=$('#tabStrip');
+function tabArrows() {
+  $('#tabsLeft').disabled=tabList.scrollLeft<=1;
+  $('#tabsRight').disabled=tabList.scrollLeft+tabList.clientWidth>=tabList.scrollWidth-1;
+}
+function fitTabs() {
+  if(tabStrip.hidden || pane.hidden || !tabList.childElementCount) return;
+  const last=tabList.lastElementChild;
+  tabStrip.classList.toggle('overflowing',last.offsetLeft+last.offsetWidth>tabStrip.clientWidth-24);
+  const active=$('[aria-selected="true"]',tabList);
+  const left=active.offsetLeft, right=left+active.offsetWidth;
+  if (left<tabList.scrollLeft) tabList.scrollLeft=left;
+  else if (right>tabList.scrollLeft+tabList.clientWidth) tabList.scrollLeft=right-tabList.clientWidth;
+  tabArrows();
+}
+$('#tabsLeft').onclick=()=>tabList.scrollBy(-tabList.clientWidth*.8,0);
+$('#tabsRight').onclick=()=>tabList.scrollBy(tabList.clientWidth*.8,0);
+tabList.onscroll=tabArrows;
+new ResizeObserver(fitTabs).observe(tabStrip);
+function renderTabs() {
+  tabStrip.hidden=!!draft;
+  tabList.replaceChildren();
+  feed.removeAttribute('aria-labelledby');
+  if(draft) return;
+  for(const tab of current.tabs) {
+    const el=document.createElement('button');
+    const active=tab===current.active;
+    el.id='branch-tab-'+tab.id;
+    el.setAttribute('role','tab');
+    el.setAttribute('aria-controls','feed');
+    el.setAttribute('aria-selected',active);
+    el.tabIndex=active?0:-1;
+    el.innerHTML=(tab.id?icon('branch'):'')+tabName(tab);
+    el.title=tabName(tab)+'　'+(tab.firstQuestion||'未送信');
+    if(!tab.firstQuestion) el.insertAdjacentHTML('beforeend','<span class="unsent" aria-label="未送信"></span>');
+    if(active) feed.setAttribute('aria-labelledby',el.id);
+    el.onclick=()=>selectTab(tab);
+    tabList.append(el);
+  }
+  fitTabs();
+}
+tabList.onkeydown=e=>{
+  const tabs=current.tabs, i=tabs.indexOf(current.active);
+  const index={ArrowLeft:(i+tabs.length-1)%tabs.length,ArrowRight:(i+1)%tabs.length,Home:0,End:tabs.length-1}[e.key];
+  if(index===undefined) return;
+  e.preventDefault();
+  selectTab(tabs[index]);
+};
+function rememberTab() {
+  if(draft) return;
+  const tab=current.active;
+  tab.input=question.value;
+  tab.scope=scope;
+  if(!pane.hidden) tab.scrollTop=feed.scrollTop+feed.clientHeight>=feed.scrollHeight-1?null:feed.scrollTop;
+}
+function showTab(tab) {
+  current.active=tab;
+  scope=tab.scope;
+  writeInput(tab.input);
+  renderFeed(tab.scrollTop===null);
+  if(tab.scrollTop!==null) feed.scrollTop=tab.scrollTop;
+}
+function selectTab(tab) {
+  if(tab===current.active) return;
+  rememberTab();
+  showTab(tab);
+  $('[aria-selected="true"]',tabList).focus({preventScroll:true});
+}
+
+
+// Crop a second rendering of the sample paper, without marks or interaction.
+function crop(container,box,maxH,maxW) {
+  const zoom=Math.min(maxW/box.w,maxH/box.h,2);
+  const view=$('.crop',container);
+  view.style.width=box.w*zoom+'px';
+  view.style.height=box.h*zoom+'px';
+  view.firstElementChild.style.transform='scale('+zoom+') translate('+(-box.x)+'px,'+(-box.y)+'px)';
+}
+function fitCrops() {
+  const wrapper=$('.crop-wrap',feed);
+  const origin=draft||current?.origin;
+  if(wrapper && origin?.type==='rect' && !pane.hidden) crop(wrapper,origin.boxes[0],135,wrapper.parentElement.clientWidth-32);
+}
+const typeLabels={text:'選択したテキスト',rect:'選択した範囲',page:'このページ',doc:'文書全体'};
+const typeIcons={text:'quote',rect:'box',page:'doc',doc:'book'};
+function pageLabel(o) {
+  const last=o.boxes.at(-1)?.p;
+  return o.p?'p.'+o.p+(last && last!==o.p?'–'+last:''):'文書全体';
+}
+function preview(o) {
+  const card=document.createElement('div');
+  card.className='preview-card';
+  card.innerHTML='<div class="source-title">'+icon(typeIcons[o.type])+typeLabels[o.type]+
+    (o.p?'<span class="page-tag">'+pageLabel(o)+'</span><button class="icon" title="原文の位置に移動" aria-label="原文の位置に移動">'+icon('go')+'</button>':'')+'</div>';
+  if(o.p) $('button',card).onclick=()=>locate(o);
+  if(o.type==='rect') {
+    card.insertAdjacentHTML('beforeend','<button class="crop-wrap" title="選択範囲を拡大して確認" aria-label="選択範囲を拡大して確認"><span class="crop"></span></button>');
+    $('.crop',card).append(paperCopy(o.p));
+    $('.crop-wrap',card).onclick=()=>{
+      $('#fullCrop').innerHTML='<div class="crop"></div>';
+      $('.crop',$('#fullCrop')).append(paperCopy(o.p));
+      crop($('#fullCrop'),o.boxes[0],innerHeight*.74,Math.min(850,innerWidth*.86-44));
+      $('#detail').showModal();
+    };
+  } else {
+    const quote=document.createElement('blockquote');
+    quote.textContent=o.text || (o.p?titles[o.p-1]:'AURA H1 取扱説明書.pdf　全6ページ');
+    card.append(quote);
+  }
+  feed.append(card);
+  fitCrops();
+}
+function renderReference(ref,o) {
+  const button=document.createElement('button');
+  button.className='ref';
+  const [p,name,id]=ref==='origin'?[o.p,o.p?typeLabels[o.type]:typeLabels.doc]:sources[ref];
+  button.innerHTML=(p?'p.'+p+'　':'')+name+icon('go');
+  button.title='出典を開く　'+name;
+  button.onclick=()=>{
+    if(ref==='origin' && o.p) locate(o);
+    else navigate(p||1,id?pageBox(p,$(id).getBoundingClientRect()):null);
+  };
+  return button;
+}
+function renderText(container,text) {
+  let ul;
+  for(const line of text.split('\n')) {
+    const bullet=line.startsWith('- ');
+    const block=document.createElement(bullet?'li':'p');
+    block.innerHTML=escapeHTML(bullet?line.slice(2):line).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');
+    if(bullet) {
+      if(!ul) {ul=document.createElement('ul');container.append(ul)}
+      ul.append(block);
+    } else {ul=null;container.append(block)}
+  }
+}
+async function copyReply(m,el) {
+  const text=m.text.replaceAll('**','');
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('回答をコピーしました');
+  } catch {
+    const range=document.createRange();
+    range.selectNodeContents($('.body',el));
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    toast('回答を選択しました。コピー操作で保存できます');
+  }
+}
+function message(m,o) {
+  const el=document.createElement('div');
+  if(m.role==='user') {
+    el.className='user-message';
+    el.innerHTML='<button class="fork" title="この質問から分岐" aria-label="この質問から分岐">'+icon('branch')+'</button><p></p>';
+    $('p',el).textContent=m.text;
+  } else {
+    el.className='answer';
+    el.innerHTML='<div class="answer-label">'+icon('spark')+'アシスタント</div>'+
+      '<div class="body"></div><div class="source-row">出典</div>'+
+      '<div class="msg-actions"><button class="fork">'+icon('branch')+'ここから分岐</button>'+
+      '<button class="copy" aria-label="回答をコピー" title="回答をコピー">'+icon('copy')+'</button></div>';
+    renderText($('.body',el),m.text);
+    m.refs.forEach(ref=>$('.source-row',el).append(renderReference(ref,o)));
+    $('.copy',el).onclick=()=>copyReply(m,el);
+  }
+  $('.fork',el).onclick=()=>beginBranch(m);
+  feed.append(el);
+}
+function branchSwitch(m,nextMessage) {
+  const selected=m.children.indexOf(nextMessage);
+  const control=document.createElement('div');
+  control.className='branch-switch';
+  control.innerHTML='<button class="choose" title="枝を選択" aria-haspopup="true">'+icon('branch')+
+    '<span class="ellipsis">この発言からの枝　'+(selected+1)+' / '+m.children.length+'</span>'+icon('down')+'</button>'+
+    '<div class="group"><button class="icon" aria-label="前の枝" title="前の枝">'+icon('left')+'</button>'+
+    '<button class="icon" aria-label="次の枝" title="次の枝">'+icon('right')+'</button></div>';
+  feed.append(control);
+  const tabFor=node=>current.tabs.find(tab=>tab.id===node.tabId);
+  const switchTo=i=>{
+    const index=$$('.branch-switch',feed).indexOf(control);
+    const offset=control.getBoundingClientRect().top-feed.getBoundingClientRect().top;
+    selectTab(tabFor(m.children[i]));
+    const switcher=$$('.branch-switch',feed)[index];
+    if(switcher) feed.scrollTop+=switcher.getBoundingClientRect().top-feed.getBoundingClientRect().top-Math.min(offset,85);
+  };
+  const [prev,next]=$$('.icon',control);
+  prev.disabled=selected===0;
+  next.disabled=selected===m.children.length-1;
+  prev.onclick=()=>switchTo(selected-1);
+  next.onclick=()=>switchTo(selected+1);
+  const chooser=$('.choose',control);
+  chooser.onclick=()=>openMenu(chooser,m.children.map((node,i)=>({
+    label:node.text,sub:tabName(tabFor(node)),selected:selected===i,run:()=>switchTo(i)
+  })),'この発言からの分岐');
+}
+function initialExamples(choices) {
+  const el=document.createElement('section');
+  el.className='suggestions';
+  el.innerHTML='<h3>質問の例</h3>';
+  for (const q of choices) {
+    const button=document.createElement('button');
+    button.innerHTML=icon('ask')+escapeHTML(q);
+    button.title='この質問を送信';
+    button.onclick=()=>submit(q);
+    el.append(button);
+  }
+  feed.append(el);
+}
+let scope='all';
+const scopeLabels={all:'文書全体を参照',selection:'選択範囲のみ',page:'このページのみ'};
+function updateScope(value) {
+  scope=value;
+  $('#scope').innerHTML=icon(value==='all'?'book':value==='page'?'doc':'box')+scopeLabels[value]+icon('down','small-arrow');
+}
+function renderFeed(bottom=false) {
+  const o=draft||current.origin;
+  renderTabs();
+  feed.replaceChildren();
+  preview(o);
+  const bar=$('#branchBar');
+  const branching=!draft && !current.active.firstQuestion;
+  bar.hidden=!draft && !branching;
+  question.placeholder=draft?'ここについて質問する…':branching?'別の質問を入力…':'質問を入力…';
+  if(draft) {
+    $('span',bar).textContent='新しい会話　·　'+pageLabel(o);
+    feed.insertAdjacentHTML('beforeend','<div class="draft-title">'+icon('spark')+'新しい会話</div><p class="draft-copy">質問を入力するか、下の例を選ぶと模擬回答を表示します。</p>');
+    const example={compare:compareQ,change:howQ,caution:'充電中もこの設定を使えますか？',charge:'充電方法を教えてください',power:batteryQ,delay:'音声遅延とは？',guide:'文書全体を要約してください。',specs:'主な仕様を教えてください。'};
+    const first=example[originTopic(o)];
+    initialExamples([first,'ここをわかりやすく解説してください。']);
+  } else {
+    const path=activePath();
+    path.forEach((m,i)=>{
+      message(m,o);
+      if (m.children.length>1 && path[i+1]) branchSwitch(m,path[i+1]);
+    });
+    if(branching) $('span',bar).textContent=current.active.tip.role==='answer'?'この回答から分岐':'この質問から分岐';
+  }
+  updateScope(scope);
+  paint();
+  feed.scrollTop=bottom?feed.scrollHeight:0;
+}
+function writeInput(text,focus=false) {
+  question.value=text;
+  question.style.height='auto';
+  if(text) question.style.height=question.scrollHeight+'px';
+  if(focus) question.focus({preventScroll:true});
+}
+function startDraft(origin,prompt='') {
+  rememberTab();
+  setMode('text');
+  showPane(true);
+  scope='all';
+  draft=origin;
+  renderFeed();
+  writeInput(prompt,true);
+}
+function beginBranch(m) {
+  rememberTab();
+  const tab=makeTab(current.tabs.at(-1).id+1,m,current.active.id);
+  current.tabs.push(tab);
+  showTab(tab);
+  question.focus({preventScroll:true});
+}
+function cancelDraft() {
+  if(draft) {openThread(current,false); return}
+  const tab=current.active;
+  if(tab.firstQuestion) return;
+  current.tabs=current.tabs.filter(t=>t!==tab);
+  showTab(current.tabs.find(t=>t.id===tab.sourceId)||current.tabs[0]);
+}
+function openThread(t,move) {
+  rememberTab();
+  setMode('text');
+  current=t;
+  draft=null;
+  showPane(true);
+  showTab(t.active);
+  if (move && t.origin.p) {
+    rememberLocation();
+    if(t.origin.boxes.length) scrollToBox(t.origin.boxes[0]);
+    else goPage(t.origin.p);
+  }
+}
+function submit(text) {
+  const q=text.trim();
+  if (!q) {question.focus();toast('質問を入力してください');return}
+  const first=!!draft;
+  addExchange(q,draft);
+  draft=null;
+  writeInput('');
+  renderFeed(!first);
+}
+$('#composer').onsubmit=e=>{e.preventDefault();submit(question.value)};
+question.oninput=()=>{
+  question.style.height='auto';
+  if(question.value) question.style.height=question.scrollHeight+'px';
+};
+question.onkeydown=e=>{
+  if (e.key==='Enter' && !e.shiftKey && !e.isComposing && e.keyCode!==229) {
+    e.preventDefault();
+    submit(question.value);
+  }
+};
+$('#cancel').onclick=cancelDraft;
+
+
+// Shared menus and navigation.
+const menu=$('#menu'), searchBox=$('#searchBox');
+let owner=null;
+function place(pop,el) {
+  const b=el.getBoundingClientRect();
+  const left=pane.contains(el)?b.left:b.right-pop.offsetWidth;
+  pop.style.left=clamp(left,7,innerWidth-pop.offsetWidth-7)+'px';
+  const above=b.bottom+pop.offsetHeight+7>innerHeight && b.top>b.height+pop.offsetHeight;
+  pop.style.top=clamp(above?b.top-pop.offsetHeight-6:b.bottom+6,5,innerHeight-pop.offsetHeight-5)+'px';
+}
+function repositionFloating() {
+  if (owner) place(menu,owner);
+  if(!searchBox.hidden) place(searchBox,$('#search'));
+  if(pending) positionSelection();
+}
+function closeMenu() {
+  owner?.setAttribute('aria-expanded','false');
+  owner=null;
+  menu.hidden=true;
+}
+function openMenu(el,items,title='') {
+  if(owner===el) { closeMenu();return }
+  closeMenu();
+  owner=el;
+  el.setAttribute('aria-expanded','true');
+  menu.innerHTML=title?'<div class="menu-title">'+title+'</div>':'';
+  items.forEach(item=>{
+    if(!item) {menu.append(document.createElement('hr'));return}
+    const b=document.createElement('button');
+    if (item.selected) b.className='chosen';
+    b.innerHTML=(item.icon?icon(item.icon):'')+'<span class="grow ellipsis '+(item.sub?'list':'')+'">'+
+      (item.sub?'<small>'+escapeHTML(item.sub)+'</small>':'')+escapeHTML(item.label)+'</span>'+(item.selected?icon('check','check'):'');
+    b.title=item.label;
+    b.onclick=()=>{closeMenu();item.run()};
+    menu.append(b);
+  });
+  menu.hidden=false;
+  place(menu,el);
+}
+$('#zoom').onclick=()=>openMenu($('#zoom'),[
+  ...[['auto','自動','width'],['width','幅に合わせる','width'],['page','ページ全体','doc']].map(([value,label,symbol])=>({label,icon:symbol,selected:zoomMode===value,run:()=>setZoom(value)})),
+  null,...[50,75,100,125,150,200].map(n=>({label:n+'%',selected:zoomMode===n/100,run:()=>setZoom(n/100)}))
+]);
+$('#viewMenu').onclick=()=>openMenu($('#viewMenu'),[
+  {icon:'pin',label:showMarks?'会話マークを隠す':'会話マークを表示',run:()=>{showMarks=!showMarks;paint()}},
+  {icon:'search',label:'文書内を検索',run:openSearch},
+  {icon:'width',label:'幅に合わせる',run:()=>setZoom('width')},
+  {icon:'doc',label:'ページ全体を表示',run:()=>setZoom('page')},
+  {icon:'chat',label:pane.hidden?'会話ペインを開く':'会話ペインを閉じる',run:()=>showPane(pane.hidden)}
+]);
+$('#newChat').onclick=()=>{
+  const items=[
+    {icon:'doc',label:'このページ（p.'+page+'）',run:()=>startDraft({type:'page',p:page,boxes:[]})},
+    {icon:'book',label:'文書全体',run:()=>startDraft({type:'doc',boxes:[]})},
+    {icon:'box',label:'範囲を囲んで質問',run:()=>{if(mobile.matches) showPane(false);setMode('rect')}}
+  ];
+  if(current.origin.boxes.length) items.push(null,{icon:'plus',label:'同じ箇所から新しい会話',run:()=>startDraft(current.origin)});
+  openMenu($('#newChat'),items,'質問の対象');
+};
+$('#threads').onclick=()=>openMenu($('#threads'),threads.slice().reverse().map(t=>{
+  return {label:t.root.text,icon:typeIcons[t.origin.type],selected:t===current&&!draft,
+    sub:pageLabel(t.origin)+(t.origin.p?'　'+titles[t.origin.p-1]:'')+(t.tabs.length>1?'　·　'+t.tabs.length+' タブ':''),
+    run:()=>openThread(t,true)};
+}),'会話一覧　'+threads.length);
+$('#scope').onclick=()=>{
+  const o=draft||current.origin, available=['all'];
+  if(o.p) available.push('page');
+  if(o.boxes.length) available.push('selection');
+  openMenu($('#scope'),available.map(s=>({
+    label:scopeLabels[s]+(s==='page'?'（p.'+o.p+'）':''),selected:s===scope,run:()=>updateScope(s)
+  })),'回答で参照する範囲');
+};
+function closeSearch() {
+  searchBox.hidden=true;
+  matches=[];
+  matchIndex=-1;
+  paint();
+}
+function openSearch() {
+  searchBox.hidden=false;
+  place(searchBox,$('#search'));
+  $('input',searchBox).select();
+  searchMatches();
+}
+function showMatch(i) {
+  const n=matches.length;
+  matchIndex=n?(i+n)%n:-1;
+  $('#count').textContent=(matchIndex+1)+' / '+n;
+  $('#prevMatch').disabled=$('#nextMatch').disabled=n===0;
+  if(n) scrollToBox(matches[matchIndex].boxes[0]);
+  paint();
+}
+function searchMatches() {
+  const query=$('input',searchBox).value.trim().toLowerCase();
+  matches=[];
+  if (query) for (const paper of papers) {
+    const tree=document.createTreeWalker(paper,NodeFilter.SHOW_TEXT);
+    while(tree.nextNode()) {
+      const node=tree.currentNode, text=node.data.toLowerCase();
+      let start=0;
+      while((start=text.indexOf(query,start))!==-1) {
+        const range=new Range();
+        range.setStart(node,start);
+        range.setEnd(node,start+query.length);
+        const o=textOrigin(range);
+        if (o) matches.push(o);
+        start+=query.length;
+      }
+    }
+  }
+  showMatch(0);
+}
+$('#search').onclick=()=>searchBox.hidden?openSearch():closeSearch();
+$('input',searchBox).oninput=searchMatches;
+$('input',searchBox).onkeydown=e=>{if (e.key==='Enter') showMatch(matchIndex+(e.shiftKey?-1:1))};
+$('#prevMatch').onclick=()=>showMatch(matchIndex-1);
+$('#nextMatch').onclick=()=>showMatch(matchIndex+1);
+$('#dismissSearch').onclick=closeSearch;
+$('#help').onclick=()=>$('#guide').showModal();
+$$('[data-dismiss]').forEach(button=>button.onclick=()=>button.closest('dialog').close());
+document.addEventListener('pointerdown',e=>{
+  if (owner && !menu.contains(e.target) && !owner.contains(e.target)) closeMenu();
+  if (!selectBar.contains(e.target) && pending && !e.target.closest('#splitter,.pin')) resetSelection(false);
+  if (overlayRail.matches && !rail.hidden && !e.target.closest('.rail,#showRail')) showRail(false);
+  if (mobile.matches && !pane.hidden && e.target.closest('.reader') && !e.target.closest('#reopen')) showPane(false);
+},true);
+document.addEventListener('keydown',e=>{
+  if($('dialog[open]')) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='f') {
+    e.preventDefault();openSearch();
+  }
+  if (e.altKey && e.key==='ArrowLeft' && historyStack.length) {
+    e.preventDefault();returnToReading();
+  }
+  if(e.key==='Escape') {
+    if (owner) {owner.focus();closeMenu()}
+    else if (!searchBox.hidden) closeSearch();
+    else if (drawing || pending || mode==='rect') {
+      drawing=null;$('.hit.preview')?.remove();setMode('text');
+    }
+    else if (draft || !current.active.firstQuestion) cancelDraft();
+    else if (!rail.hidden && overlayRail.matches) showRail(false);
+    else if (historyStack.length) returnToReading();
+    else showPane(false);
+  }
+});
+
+function initialize() {
+  rail.hidden=overlayRail.matches;
+  $('#showRail').hidden=!rail.hidden;
+  pane.hidden=mobile.matches;
+  $('#reopen').hidden=!pane.hidden;
+  layout(null);
+  goPage(3);
+  const range=new Range();
+  range.selectNodeContents($('#passage'));
+  addExchange(compareQ,textOrigin(range));
+  renderFeed();
+}
+initialize();
+overlayRail.onchange=()=>showRail(!overlayRail.matches);
+mobile.onchange=()=>showPane(!mobile.matches);
+window.addEventListener('resize',()=>{
+  closeMenu();
+  if(pane.style.width && !mobile.matches) changeWidth(parseInt(pane.style.width));
+  else {layout();fitCrops()}
+});
+</script>
+</body>
+</html>

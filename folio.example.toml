@@ -1,0 +1,15 @@
+# Codex CLI のログインを使います。モデルとエフォートは画面でも変更できます。
+provider = "codex"
+model = "gpt-6.3-astra"
+effort = "medium"
+vision = true
+
+# Ollama を使う場合は上の設定を次の内容に置き換えます。
+# provider = "http"
+# base_url = "http://127.0.0.1:11434/api"
+# model = "gpt-oss:20b"
+# vision = false
+# num_ctx = 4096
+# num_gpu = 14
+# num_batch = 128
+# keep_alive = "0"

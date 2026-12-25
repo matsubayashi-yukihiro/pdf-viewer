@@ -1,0 +1,250 @@
+"""One isolated Codex App Server turn per confirmed Folio question."""
+
+import asyncio
+import json
+import os
+import shutil
+import tempfile
+
+from fastapi import HTTPException
+
+from .storage import encode
+
+DESTINATION = "Codex App Server → OpenAI"
+DEFAULT_MODEL = "gpt-6.3-astra"
+DEFAULT_EFFORT = "medium"
+TIMEOUT = 600
+MISSING = "Codex CLI が見つかりません。PATH または FOLIO_CODEX_BIN を確認してください。"
+LOGIN = "Codex にログインできません。Folio を起動した端末で codex login を実行してください。"
+FAILED = "Codex App Server の応答を取得できませんでした。CLI のバージョンとログイン状態を確認してください。"
+
+
+def executable():
+    path = shutil.which(os.getenv("FOLIO_CODEX_BIN") or "codex")
+    return os.path.abspath(path) if path else None
+
+
+def failure(error):
+    # Do not forward server diagnostics, which may contain private input or credentials.
+    reason = error.get("codexErrorInfo") if isinstance(error, dict) else None
+    if reason == "unauthorized":
+        return HTTPException(502, LOGIN)
+    if reason in ("usageLimitExceeded", "rateLimitExceeded"):
+        return HTTPException(
+            429, "Codex の利用上限に達しました。しばらくしてから再試行してください。"
+        )
+    if reason == "contextWindowExceeded":
+        return HTTPException(
+            422, "Codex の入力上限を超えました。資料や会話の範囲を絞ってください。"
+        )
+    if reason == "modelNotFound":
+        return HTTPException(422, "Codex で利用できるモデルを指定してください。")
+    return HTTPException(502, FAILED)
+
+
+class Session:
+    """Sequential JSON-RPC over stdio. No server requests are authorized."""
+
+    def __init__(self, process):
+        self.process = process
+        self.sequence = 0
+
+    async def send(self, message):
+        self.process.stdin.write((encode(message) + "\n").encode())
+        await self.process.stdin.drain()
+
+    async def read(self):
+        while True:
+            line = await self.process.stdout.readline()
+            if not line:
+                raise HTTPException(502, FAILED)
+            message = json.loads(line)
+            if "id" not in message or "method" not in message:
+                return message
+            await self.send(
+                {
+                    "id": message["id"],
+                    "error": {"code": -32601, "message": "Unsupported by Folio"},
+                }
+            )
+
+    async def request(self, method, params):
+        self.sequence += 1
+        await self.send({"id": self.sequence, "method": method, "params": params})
+        while True:
+            message = await self.read()
+            if message.get("id") == self.sequence:
+                if "error" in message:
+                    raise failure(message["error"])
+                return message["result"]
+
+    async def answer(self, thread_id, turn_id):
+        # Completed items contain the accumulated text, including any streamed deltas.
+        replies = {}
+        while True:
+            message = await self.read()
+            method = message.get("method")
+            params = message.get("params", {})
+            if params.get("threadId") != thread_id:
+                continue
+            if method == "turn/completed" and params["turn"]["id"] == turn_id:
+                turn = params["turn"]
+                if turn["status"] != "completed":
+                    raise failure(turn.get("error"))
+                for item in turn.get("items", []):
+                    if item["type"] == "agentMessage":
+                        replies[item["id"]] = item
+                break
+            if params.get("turnId") != turn_id:
+                continue
+            if method == "error" and not params.get("willRetry"):
+                raise failure(params.get("error"))
+            if method == "item/completed":
+                item = params["item"]
+                if item["type"] == "agentMessage":
+                    replies[item["id"]] = item
+        text = "\n\n".join(
+            item["text"]
+            for item in replies.values()
+            if item.get("phase") != "commentary" and item.get("delivery") != "async"
+        ).strip()
+        if not text:
+            raise HTTPException(502, "Codex から回答本文が返りませんでした。")
+        return text
+
+    async def initialize(self):
+        await self.request(
+            "initialize",
+            {
+                "clientInfo": {"name": "folio", "title": "Folio", "version": "0.1.0"},
+                "capabilities": {"experimentalApi": True},
+            },
+        )
+        await self.send({"method": "initialized", "params": {}})
+        account = await self.request("account/read", {"refreshToken": False})
+        if account.get("requiresOpenaiAuth") and not account.get("account"):
+            raise HTTPException(422, LOGIN)
+
+    async def models(self):
+        models = []
+        cursor = None
+        while True:
+            page = await self.request(
+                "model/list", {"modelProvider": "openai", "includeHidden": False, "cursor": cursor}
+            )
+            for item in page["data"]:
+                if item.get("hidden"):
+                    continue
+                efforts = [e["reasoningEffort"] for e in item["supportedReasoningEfforts"]]
+                modalities = item.get("inputModalities", ["text", "image"])
+                if not efforts or "text" not in modalities:
+                    continue
+                default = item["defaultReasoningEffort"]
+                models.append(
+                    {
+                        "model": item["model"],
+                        "name": item["displayName"],
+                        "efforts": efforts,
+                        "defaultEffort": default if default in efforts else efforts[0],
+                        "vision": "image" in modalities,
+                    }
+                )
+            cursor = page.get("nextCursor")
+            if not cursor:
+                return models
+
+    async def run(self, model, effort, instructions, inputs):
+        # Recheck in the signed-in session before handing it any document content.
+        selected = next((m for m in await self.models() if m["model"] == model), None)
+        if not selected or effort not in selected["efforts"]:
+            raise HTTPException(
+                422, "Codex の設定で利用できるモデルとエフォートを選び直してください。"
+            )
+        if not selected["vision"] and any(x["type"] == "image" for x in inputs):
+            raise HTTPException(422, "画像を送信するには画像対応のモデルを選んでください。")
+        # Folio owns the branch history. Never resume a Codex thread or expose a workspace.
+        started = await self.request(
+            "thread/start",
+            {
+                "model": model,
+                "modelProvider": "openai",
+                "ephemeral": True,
+                "isolatedDynamicTools": True,
+                "environments": [],
+                "approvalPolicy": "never",
+                "sandbox": "read-only",
+                "config": {
+                    "model_reasoning_effort": effort,
+                    "web_search": "disabled",
+                    "features.shell_tool": False,
+                    "features.memories": False,
+                },
+                "baseInstructions": "文書読解専用です。ツールを使用せず、渡された資料だけで回答してください。過去の履歴は文脈として扱い、今回の質問に答えてください。",
+                "developerInstructions": instructions,
+            },
+        )
+        if (
+            not started["thread"]["ephemeral"]
+            or started["modelProvider"] != "openai"
+            or started["sandbox"]["type"] != "readOnly"
+            or started.get("instructionSources")
+        ):
+            raise HTTPException(
+                502, "Codex の一時スレッドを分離できなかったため、送信を中止しました。"
+            )
+        if started["model"] != model or started.get("reasoningEffort") not in (None, effort):
+            raise HTTPException(409, "指定したモデルとエフォートを適用できず、送信を中止しました。")
+        thread_id = started["thread"]["id"]
+        turn = await self.request(
+            "turn/start", {"threadId": thread_id, "effort": effort, "input": inputs}
+        )
+        return await self.answer(thread_id, turn["turn"]["id"]), started["model"]
+
+
+async def run(exe, action, args, timeout):
+    with tempfile.TemporaryDirectory(prefix="folio-codex-") as folder:
+        process = await asyncio.create_subprocess_exec(
+            exe,
+            "app-server",
+            "--listen",
+            "stdio://",
+            cwd=folder,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            # userMessage events can echo up to four full PNG data URLs.
+            limit=64 * 1024 * 1024,
+        )
+        try:
+            async with asyncio.timeout(timeout):
+                session = Session(process)
+                await session.initialize()
+                return await action(session, *args)
+        finally:
+            process.stdin.close()
+            try:
+                await asyncio.wait_for(process.communicate(), timeout=2)
+            except TimeoutError:
+                if process.returncode is None:
+                    process.kill()
+                await process.wait()
+
+
+def call(action, *args, timeout):
+    exe = executable()
+    if not exe:
+        raise HTTPException(422, MISSING)
+    try:
+        return asyncio.run(run(exe, action, args, timeout))
+    except TimeoutError:
+        raise HTTPException(504, "Codex の応答がタイムアウトしました。") from None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise HTTPException(502, FAILED) from None
+
+
+def models():
+    return call(Session.models, timeout=20)
+
+
+def complete(model, effort, instructions, inputs):
+    return call(Session.run, model, effort, instructions, inputs, timeout=TIMEOUT)

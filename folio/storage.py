@@ -1,0 +1,376 @@
+"""Local files, short SQLite transactions and a resumable page index."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import sqlite3
+import subprocess
+import tempfile
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import pymupdf as pdf
+from fastapi import HTTPException
+
+from . import markup
+
+ROOT = Path(__file__).resolve().parents[1]
+HOME = Path(os.environ.get("FOLIO_HOME", ROOT / ".folio")).resolve()
+# Mark the generated pages themselves, so a restart only reflows old layouts.
+HTML_CREATOR = "Folio HTML v2 (Chromium)"
+FORMATS = {
+    ".pdf": "pdf",
+    ".html": "html",
+    ".htm": "html",
+    ".md": "markdown",
+    ".markdown": "markdown",
+}
+# MuPDF objects must not be used concurrently in the same process.
+PDF_LOCK = threading.Lock()
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS documents(
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, total INTEGER NOT NULL, opened REAL NOT NULL,
+ project TEXT NOT NULL DEFAULT '', view TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS pages(
+ doc TEXT REFERENCES documents, p INTEGER, text TEXT, links TEXT, PRIMARY KEY(doc,p));
+CREATE TABLE IF NOT EXISTS threads(
+ id TEXT PRIMARY KEY, doc TEXT REFERENCES documents, origin TEXT NOT NULL,
+ title TEXT NOT NULL, active TEXT, updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS messages(
+ id TEXT PRIMARY KEY, thread TEXT REFERENCES threads, parent TEXT REFERENCES messages,
+ role TEXT NOT NULL, text TEXT NOT NULL, trace TEXT NOT NULL, tab TEXT NOT NULL,
+ saved INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS tabs(
+ id TEXT PRIMARY KEY, thread TEXT REFERENCES threads, number INTEGER, tip TEXT REFERENCES messages,
+ fork TEXT REFERENCES messages, source TEXT, label TEXT NOT NULL, UNIQUE(thread,number));
+CREATE TABLE IF NOT EXISTS refs(
+ message TEXT REFERENCES messages, target TEXT REFERENCES messages, PRIMARY KEY(message,target));
+CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, project TEXT NOT NULL, text TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS by_document ON threads(doc);
+CREATE INDEX IF NOT EXISTS by_thread ON messages(thread);
+"""
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+@contextmanager
+def db(write=False):
+    con = sqlite3.connect(HOME / "library.sqlite", timeout=15)
+    con.row_factory = sqlite3.Row
+    try:
+        con.execute("PRAGMA foreign_keys=ON")
+        with con:
+            con.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield con
+    finally:
+        con.close()
+
+
+def init():
+    HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with db() as con:
+        con.commit()
+        con.execute("PRAGMA journal_mode=WAL")
+        con.executescript(SCHEMA)
+
+
+def one(con, sql, *args):
+    row = con.execute(sql, args).fetchone()
+    if row is None:
+        raise HTTPException(404, "指定したデータが見つかりません。")
+    return dict(row)
+
+
+def describe(row):
+    # Older libraries contain only PDFs, including some without an extension.
+    return {**row, "format": FORMATS.get(Path(row["name"]).suffix.lower(), "pdf")}
+
+
+def document(con, doc):
+    row = describe(one(con, "SELECT * FROM documents WHERE id=?", doc))
+    row["view"] = json.loads(row["view"])
+    return row
+
+
+def path(doc):
+    return HOME / f"{doc}.pdf"
+
+
+def prepare_pages(source, kind, folder):
+    if kind == "pdf":
+        try:
+            with PDF_LOCK, pdf.open(source) as file:
+                if not file.is_pdf or not file.page_count or file.needs_pass:
+                    raise ValueError()
+                return source, file.page_count
+        except Exception as exc:
+            raise HTTPException(
+                422, "PDFを開けません。破損やパスワード保護をご確認ください。"
+            ) from exc
+
+    pages = Path(folder) / "pages.pdf"
+    try:
+        if kind == "html":
+            markup.render_html(source, pages)
+            with PDF_LOCK, pdf.open(pages) as file:
+                total = file.page_count
+                if not 1 <= total <= 2000:
+                    raise markup.PaginationError
+                if not any(page.get_bboxlog() for page in file):
+                    raise ValueError("No visible content")
+                file.set_metadata({**file.metadata, "creator": HTML_CREATOR})
+                file.saveIncr()
+        else:
+            with PDF_LOCK:
+                total = markup.render_markdown(source, pages)
+    except markup.BrowserUnavailable as exc:
+        raise HTTPException(
+            503,
+            "HTML用のChromiumを起動できません。READMEの「開ける文書」で導入方法をご確認ください。",
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(422, "HTMLのページ作成がタイムアウトしました。") from exc
+    except UnicodeDecodeError as exc:
+        raise HTTPException(422, "文字コードを読み取れません。UTF-8で保存してください。") from exc
+    except markup.PaginationError as exc:
+        raise HTTPException(
+            422, "ページに収まらない要素があるか、文書が2,000ページを超えています。"
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            422, "文書を開けません。表示できる本文や画像があるか確認してください。"
+        ) from exc
+    pages.chmod(0o600)
+    return pages, total
+
+
+def upgrade_html():
+    """Refresh outdated HTML layouts before starting the index worker."""
+    with db() as con:
+        docs = con.execute(
+            """SELECT id FROM documents d WHERE (name LIKE '%.html' OR name LIKE '%.htm')
+               AND NOT EXISTS (SELECT 1 FROM threads WHERE doc=d.id)"""
+        ).fetchall()
+    for row in docs:
+        doc = row["id"]
+        target = path(doc)
+        source = target.with_suffix(".html")
+        if not source.is_file():
+            continue
+        try:
+            with PDF_LOCK, pdf.open(target) as old:
+                creator = old.metadata["creator"]
+                if creator == HTML_CREATOR:
+                    continue
+                old_toc = old.get_toc()
+            # The previous Chromium layout only changed for documents with MathML.
+            font_update = creator == "Chromium"
+            if font_update and "<math" not in markup.decode(source.read_bytes(), "html").lower():
+                continue
+            with tempfile.TemporaryDirectory(dir=HOME) as folder:
+                pages, total = prepare_pages(source, "html", folder)
+                with PDF_LOCK, pdf.open(pages) as new:
+                    headings = {}
+                    for _, title, page, dest in new.get_toc(simple=False):
+                        if page > 0 and dest.get("to"):
+                            bounds = new[page - 1].rect
+                            headings[title] = (page, bounds.width / 2, bounds.height - dest["to"].y)
+                with db(True) as con:
+                    # A thread's page numbers and boxes must stay attached to the
+                    # exact original layout. Never silently move those anchors.
+                    if con.execute("SELECT 1 FROM threads WHERE doc=?", (doc,)).fetchone():
+                        continue
+                    view = document(con, doc)["view"]
+                    # For a font change, retain the offset within the section.
+                    # Older Story layouts need to restart at the heading itself.
+                    position = view.pop("position", None)
+                    if isinstance(position, dict) and isinstance(position.get("page"), int):
+                        for _, title, page in reversed(old_toc):
+                            if page <= position["page"] and title in headings:
+                                number, x, y = headings[title]
+                                if font_update:
+                                    position["page"] += number - page
+                                else:
+                                    position.update(page=number, x=x, y=y)
+                                    view["position"] = position
+                                break
+                        if font_update:
+                            position["page"] = max(1, min(position["page"], total))
+                            view["position"] = position
+                    con.execute(
+                        "UPDATE documents SET total=?,view=? WHERE id=?", (total, encode(view), doc)
+                    )
+                    con.execute("DELETE FROM pages WHERE doc=?", (doc,))
+                    pages.replace(target)
+        except Exception:
+            logging.exception("Could not refresh HTML pages for %s", doc)
+
+
+def import_document(stream, name):
+    name = Path(name).name
+    suffix = Path(name).suffix.lower()
+    kind = FORMATS.get(suffix)
+    # Older versions also accepted valid PDFs dropped without a .pdf suffix.
+    if not kind and stream.read(5) == b"%PDF-":
+        stream.seek(0)
+        kind, suffix = "pdf", ".pdf"
+    if not kind:
+        raise HTTPException(
+            422, "PDF、HTML（.html、.htm）、Markdown（.md、.markdown）を選んでください。"
+        )
+    # Preserve existing PDF IDs. Text with identical bytes can be rendered
+    # differently as Markdown and HTML, so namespace its hash by format.
+    digest = hashlib.sha256()
+    if kind != "pdf":
+        digest.update(kind.encode() + b"\0")
+    with tempfile.TemporaryDirectory(dir=HOME) as folder:
+        source = Path(folder) / ("source" + suffix)
+        with source.open("wb") as tmp:
+            source.chmod(0o600)
+            while chunk := stream.read(1024 * 1024):
+                tmp.write(chunk)
+                digest.update(chunk)
+        doc = digest.hexdigest()
+        target = path(doc)
+        original = target.with_suffix({"pdf": ".pdf", "markdown": ".md", "html": ".html"}[kind])
+        # Reuse the exact pages to which existing selections refer.
+        if target.is_file() and original.is_file():
+            with db(True) as con:
+                if con.execute(
+                    "UPDATE documents SET opened=? WHERE id=?", (time.time(), doc)
+                ).rowcount:
+                    return document(con, doc)
+
+        pages, total = prepare_pages(source, kind, folder)
+        with db(True) as con:
+            if original != target and not original.exists():
+                source.replace(original)
+            if not target.exists():
+                pages.replace(target)
+            con.execute(
+                """INSERT INTO documents(id,name,total,opened) VALUES(?,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET opened=excluded.opened""",
+                (doc, name, total, time.time()),
+            )
+            return document(con, doc)
+
+
+def extract(page):
+    text = page.get_text("text", sort=True).strip()
+    links = sorted(
+        {
+            link["page"] + 1
+            for link in page.get_links()
+            if link["kind"] in (pdf.LINK_GOTO, pdf.LINK_NAMED) and link.get("page", -1) >= 0
+        }
+    )
+    return text, links
+
+
+def page_data(con, doc, p):
+    row = con.execute("SELECT text,links FROM pages WHERE doc=? AND p=?", (doc, p)).fetchone()
+    if row:
+        return row["text"], json.loads(row["links"])
+    with PDF_LOCK, pdf.open(path(doc)) as file:
+        return extract(file[p - 1])
+
+
+def index(doc, stop=None):
+    """Release the renderer lock and commit between pages so open/read never wait for a book."""
+    with db() as con:
+        total = document(con, doc)["total"]
+        done = {r[0] for r in con.execute("SELECT p FROM pages WHERE doc=?", (doc,))}
+    if len(done) == total:
+        return
+    with PDF_LOCK:
+        file = pdf.open(path(doc))
+    try:
+        for p in range(1, total + 1):
+            if stop and stop.is_set():
+                return
+            if p in done:
+                continue
+            with PDF_LOCK:
+                try:
+                    text, links = extract(file[p - 1])
+                except Exception:
+                    text, links = "", []
+            with db(True) as con:
+                con.execute(
+                    "INSERT OR IGNORE INTO pages VALUES(?,?,?,?)", (doc, p, text, encode(links))
+                )
+            if stop:
+                stop.wait(0.008)
+    finally:
+        with PDF_LOCK:
+            file.close()
+
+
+def clip(page, box):
+    # Raw bottom-left PDF coordinates -> unrotated top-left crop space.
+    # page.transformation_matrix uses a simplified origin on rotated pages.
+    rotation = page.rotation
+    try:
+        if rotation:
+            page.set_rotation(0)
+        result = pdf.Rect(box) * page.transformation_matrix
+        result &= page.rect
+    finally:
+        if rotation:
+            page.set_rotation(rotation)
+    if result.is_empty or result.is_infinite:
+        raise HTTPException(422, "選択範囲がページの外にあります。")
+    return result
+
+
+def render(doc, p, box=None, size=1600):
+    with PDF_LOCK, pdf.open(path(doc)) as file:
+        page = file[p - 1]
+        area = clip(page, box) * page.rotation_matrix if box else page.rect
+        scale = min(5, size / max(1, area.width, area.height))
+        return page.get_pixmap(matrix=pdf.Matrix(scale, scale), clip=area, alpha=False).tobytes(
+            "png"
+        )
+
+
+def region_text(doc, p, box):
+    with PDF_LOCK, pdf.open(path(doc)) as file:
+        page = file[p - 1]
+        return page.get_text("text", clip=clip(page, box), sort=True).strip()
+
+
+def progress(con, doc):
+    row = con.execute("SELECT count(*), sum(text='') FROM pages WHERE doc=?", (doc,)).fetchone()
+    empty = (
+        [r[0] for r in con.execute("SELECT p FROM pages WHERE doc=? AND text=''", (doc,))]
+        if row[1]
+        else []
+    )
+    return {"indexed": row[0], "noText": empty}
+
+
+def threads(con, doc):
+    rows = [
+        dict(r)
+        for r in con.execute("SELECT * FROM threads WHERE doc=? ORDER BY updated DESC", (doc,))
+    ]
+    for t in rows:
+        t["origin"] = json.loads(t["origin"])
+        t["tabs"] = [
+            dict(x)
+            for x in con.execute("SELECT * FROM tabs WHERE thread=? ORDER BY number", (t["id"],))
+        ]
+        messages = {}
+        for row in con.execute("SELECT * FROM messages WHERE thread=? ORDER BY rowid", (t["id"],)):
+            m = dict(row)
+            m["trace"] = json.loads(m["trace"])
+            messages[m["id"]] = m
+        t["messages"] = list(messages.values())
+    return rows
