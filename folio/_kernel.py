@@ -6,6 +6,7 @@ Never import the viewer here. There is no fallback to unrestricted exec.
 
 import ctypes as c
 import errno
+import json
 import os
 from pathlib import Path
 import resource
@@ -93,6 +94,8 @@ def main():
         # disabling all writes. No code, rc files or data from the caller.
         import matplotlib.pyplot as plt
 
+        # Fixed application defaults only. The model supplies code on stdin.
+        plt.rcParams.update(json.loads(sys.argv[2]))
         plots = os.fdopen(int(sys.argv[1]), "wb")
         sys.argv = ["calculation.py"]
         if len(os.listdir("/proc/self/task")) != 1:

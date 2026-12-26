@@ -176,6 +176,7 @@ def test_clip_and_live_gate(client, tmp_path, monkeypatch):
     assert len(sent) == 1 and sent[0][0] == plan["destination"]
     messages = sent[0][1]["messages"]
     assert "ASCIIアート" in messages[0]["content"] and "svg" in messages[0]["content"]
+    assert llm.GRAPH_STYLE in messages[0]["content"]
     (source,) = c.get(path).json()["threads"][0]["messages"][-1]["trace"]["sources"]
     assert source["imageRef"] == json.loads(messages[-1]["content"][1]["text"])["画像参照"]
     assert source["kind"] == "rect" and source["boxes"] == args["origin"]["boxes"]
@@ -1079,6 +1080,8 @@ def test_reading_batches_do_not_drop_text_or_leak_to_other_turns(client, tmp_pat
     assert len(calls[-1]["summaries"]) == len(calls) - 1
     assert all("要点" in s for s in calls[-1]["summaries"])
     assert all("作図はせず" in llm.instructions(call) for call in calls[:-1])
+    assert all(llm.GRAPH_STYLE not in llm.instructions(call) for call in calls[:-1])
+    assert llm.GRAPH_STYLE in llm.instructions(calls[-1])
     assert "svg" in llm.instructions(calls[-1]) and "作図はせず" not in llm.instructions(calls[-1])
     trace = client.get(path).json()["threads"][0]["messages"][-1]["trace"]
     assert trace["cited"] == [201, 240] and len(trace["sources"]) == 40
@@ -1090,6 +1093,30 @@ def test_reading_batches_do_not_drop_text_or_leak_to_other_turns(client, tmp_pat
         s["text"] for s in body["sources"]
     )
     assert len(tiny["sources"]) > 40
+
+
+@pytest.mark.parametrize("library", [False, True])
+def test_note_reduction_only_requests_figures_in_final_answer(monkeypatch, library):
+    from folio import library_chat
+
+    prompts = []
+
+    def infer(plan, emit=None):
+        prompts.append(llm.instructions(plan))
+        return "要点", "fixture"
+
+    monkeypatch.setattr(llm, "infer", infer)
+    plan = {"budget": 512}
+    if library:
+        plan["system"] = library_chat.SYSTEM
+    # Two notes fit separately, then the shortened versions fit together.
+    llm.combine(
+        plan, ["a" * 300, "b" * 300], "圧縮", None, final=library_chat.REVIEW if library else None
+    )
+    assert len(prompts) == 3
+    expected = library_chat.SYSTEM if library else llm.READING
+    assert all(p.startswith(expected) for p in prompts)
+    assert [llm.GRAPH_STYLE in p for p in prompts] == [False, False, True]
 
 
 def test_small_budget_skips_only_optional_images(client, tmp_path, monkeypatch):
@@ -1268,6 +1295,19 @@ def test_selection_calculation_has_no_document_access(client, tmp_path, monkeypa
     calls = [json.loads(line) for line in stub.read_text().splitlines()]
     setup = next(m["params"] for m in calls if m["method"] == "thread/start")
     assert [t["name"] for t in setup["dynamicTools"]] == ["run_python"]
+    assert llm.GRAPH_STYLE in setup["developerInstructions"]
+    assert all(
+        rule in setup["baseInstructions"]
+        for rule in (
+            'color="#364b62", linestyle="--"',
+            'color="#007969", linestyle="-"',
+            'ax.grid(False, axis="x")',
+            'color="#dfd2c0", alpha=0.35, linewidth=0',
+            'layout="constrained"',
+            'loc="outside upper center"',
+            "frameon=False",
+        )
+    )
     trace = client.get(path).json()["threads"][0]["messages"][-1]["trace"]
     assert trace["scope"] == "selection" and not trace["additional"]
     run, = trace["calculations"]

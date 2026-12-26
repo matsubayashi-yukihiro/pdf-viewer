@@ -217,6 +217,8 @@ def test_review_batches_all_filtered_pages_history_and_stream(client, monkeypatc
     seen = [(s["doc"], s["p"]) for c in calls for s in c["sources"]]
     assert seen == [(str(n).zfill(6), p) for n in range(67) for p in range(1, 4)]
     assert turns(client, target)[0]["trace"]["batches"] == len(calls) - 1 > 1
+    assert all(llm.GRAPH_STYLE not in llm.instructions(c) for c in calls[:-1])
+    assert llm.GRAPH_STYLE in llm.instructions(calls[-1])
     follow = {**req, "thread": target["thread"], "parent": target["answer"]}
     same = post(client, "/ask", **follow)
     assert len(calls[-1]["history"]) == 2
@@ -229,6 +231,7 @@ def test_review_batches_all_filtered_pages_history_and_stream(client, monkeypatc
     }
     post(client, "/ask", **narrow)
     assert not calls[0]["history"]
+    assert llm.GRAPH_STYLE in llm.instructions(calls[0])
     assert {s["doc"] for s in calls[0]["sources"]} == {"000002"}
 
 
@@ -336,8 +339,11 @@ def test_codex_search_708_documents_never_batches(client, monkeypatch):
         calls.append(plan["q"])
         assert not plan["sources"] and "Evidence" not in str(llm.payload(plan))
         if tools is None:
+            assert llm.GRAPH_STYLE not in llm.instructions(plan)
             return "review", "fixture"  # Even an old classifier cannot initiate bulk review.
         assert "708文書" in tools.instructions
+        assert llm.GRAPH_STYLE in llm.instructions(plan)
+        assert 'loc="outside upper center"' in tools.instructions
         names = tools.call("search_files", {"query": "00705", "offset": 0})
         assert names["success"] and "熱伝導率" not in str(names)
         args = {"file": 0, "query": "熱伝導率 検算", "offset": 0}

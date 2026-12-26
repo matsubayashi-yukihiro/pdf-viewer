@@ -38,8 +38,9 @@ ORGANIZE = """各文書の名前・現在の場所・先頭ページの抜粋を
 path は整理先の直下からの相対フォルダ名です。階層区切りは /、1階層でも構いません。
 この回に渡された文書番号だけを各1回まで使い、依頼の対象外の文書は省きます。
 分割された場合は既出の分類名をできる限り再利用してください。"""
-REVIEW = """依頼に応じて文書を横断して分析してください。レビューでは共通点、相違点、根拠、限界を整理し、
-各資料の寄与が分かるようにします。回答本文をMarkdownで出力してください。"""
+REVIEW = f"""依頼に応じて文書を横断して分析してください。レビューでは共通点、相違点、根拠、限界を整理し、
+各資料の寄与が分かるようにします。回答本文をMarkdownで出力してください。
+{llm.FIGURES}"""
 BOOK = """依頼された新しい文書の本文だけを出力してください。外側のコードフェンスや挨拶は不要です。
 教科書では目的、前提知識、定義、式や考え方の導出、例題と解答、対象論文を読む手順と該当ページを含め、
 初学者がこの一冊で学べるようにします。外部リソースやスクリプトは使わないでください。"""
@@ -405,7 +406,7 @@ def run(req, prepared, emit):
         with st.db() as con:
             modified_times(con, files)
         reader = LibraryTools(files, req.connection.vision, trace)
-        answer = llm.infer(plan, AnalysisTools(plan, reader), emit)[0]
+        answer = llm.infer({**plan, "stage": llm.FIGURES}, AnalysisTools(plan, reader), emit)[0]
         opened = list(dict.fromkeys(r["file"] for r in trace["reads"]))
         hits = [h["file"] for r in reversed(trace["searches"]) for h in r["hits"]]
         numbers = list(dict.fromkeys(opened + hits))
