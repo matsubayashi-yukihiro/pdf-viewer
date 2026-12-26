@@ -6,6 +6,7 @@ import { findAndReplace } from "mdast-util-find-and-replace"
 import remarkMath from "remark-math"
 import remarkGfm from "remark-gfm"
 import rehypeKatex from "rehype-katex"
+import { copyMathSelection, keepMathSource } from "./ChatMath"
 import { imageUrl, type Source, type Trace } from "./api"
 import { Modal } from "./ui"
 
@@ -169,11 +170,13 @@ export function AnswerBody({
   text,
   trace,
   toSource,
+  onContextMenu,
 }: {
   id: string
   text: string
   trace?: Trace
   toSource?: (source: Source) => void
+  onContextMenu?: ComponentProps<"div">["onContextMenu"]
 }) {
   const { sources, fileAccess } = trace || {}
   const sourceImage = useCallback(
@@ -194,10 +197,10 @@ export function AnswerBody({
     [id, sources, trace],
   )
   return (
-    <div className="body">
+    <div className="body" onContextMenu={onContextMenu} onCopy={copyMathSelection}>
       <Markdown
         remarkPlugins={[remarkGfm, remarkMath, remarkPages]}
-        rehypePlugins={[rehypeKatex]}
+        rehypePlugins={[keepMathSource, rehypeKatex]}
         components={{
           pre: trace ? AnswerBlock : PendingBlock,
           img: sourceImage,

@@ -1,5 +1,5 @@
 {
-  "name": "folio-local",
+  "name": "llm-doc-viewer",
   "private": true,
   "version": "0.1.0",
   "type": "module",

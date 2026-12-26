@@ -21,6 +21,7 @@ export type Doc = {
   extension: string
   format: keyof typeof formatNames
   total: number
+  folder: string | null
   project: string
   view: View
 }
@@ -33,7 +34,25 @@ export type Config = {
   vision: boolean
   local: boolean
 }
-export type Library = { docs: Omit<Doc, "view">[]; projects: string[]; config: Config }
+export type Folder = {
+  id: string
+  parent: string | null
+  name: string
+  path: string
+  count: number
+}
+export type Library = {
+  docs: (Omit<Doc, "view"> & { archived?: number; location?: string })[]
+  projects: string[]
+  config: Config
+  folders: Folder[]
+  count: number
+  archive: number
+  version: number
+}
+export type LibraryScope = { folder: string; q: string; format: string }
+export type FileSelection = LibraryScope & { ids?: string[]; exclude?: string[]; version: number }
+export type Listing = Pick<Library, "docs" | "count"> & { pages: number; version: number }
 export type FileInfo = Pick<Doc, "id" | "name" | "extension" | "format" | "total">
 export type CodexChoice = { model: string; effort: string }
 export type CodexModel = { model: string; name: string; efforts: string[]; defaultEffort: string }
@@ -72,7 +91,9 @@ export class SectionChoice extends Error {
     super(message)
   }
 }
+export type Calculation = { code: string; output: string; ok: boolean; plots: string[] }
 export type Trace = {
+  calculations?: Calculation[]
   sources?: Source[]
   refs?: string[]
   history?: string[]
@@ -132,6 +153,7 @@ export type Ask = {
 }
 export type Plan = {
   confirm: string
+  vision?: boolean
   provider: Config["provider"] | "mock"
   sources: Source[]
   batches: number[]
@@ -165,7 +187,7 @@ export const scopes = {
   selection: "選択範囲のみ",
 }
 export const fileSearch = (format: Doc["format"]) => "元" + formatNames[format] + "を調べる"
-export const tabLabel = (tab: Tab) => (tab.number ? "分岐 " + tab.number : "メイン")
+export const tabLabel = (tab: Pick<Tab, "number">) => (tab.number ? "分岐 " + tab.number : "メイン")
 export const pageLabel = (o: Origin) =>
   o.p
     ? "p." + o.p + (o.boxes.at(-1) && o.boxes.at(-1)!.p !== o.p ? "–" + o.boxes.at(-1)!.p : "")
@@ -187,10 +209,12 @@ async function request(
   body?: unknown,
   method = body === undefined ? "GET" : "POST",
   accept = "application/json",
+  signal?: AbortSignal,
 ) {
   const form = body instanceof FormData
   const r = await fetch("/api/" + path, {
     method,
+    signal,
     headers: {
       "X-Folio": "1",
       Accept: accept,
@@ -202,7 +226,7 @@ async function request(
   if (!r.ok) {
     if (r.status === 405) {
       throw Error(
-        "Folio サーバーがこの操作に対応していません（405）。サーバーを再起動して画面を再読み込みしてください。",
+        "サーバーがこの操作に対応していません（405）。サーバーを再起動して画面を再読み込みしてください。",
       )
     }
     const detail = await r
@@ -214,39 +238,78 @@ async function request(
   }
   return r
 }
-export async function api<T = unknown>(path: string, body?: unknown, method?: string): Promise<T> {
-  return (await request(path, body, method)).json()
+export async function api<T = unknown>(
+  path: string,
+  body?: unknown,
+  method?: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  return (await request(path, body, method, undefined, signal)).json()
 }
 
 export type AnswerUpdate = { type: "status" | "delta" | "replace"; text: string }
-type AnswerEvent = AnswerUpdate | { type: "error"; text: string } | { type: "done"; target: Target }
+type AnswerEvent<T> =
+  | AnswerUpdate
+  | { type: "error"; text: string }
+  | { type: "cancelled" }
+  | { type: "done"; target: T }
 
-export async function ask(path: string, req: Ask, update: (event: AnswerUpdate) => void): Promise<Target> {
+export class AnswerController extends AbortController {
+  stream?: string | null
+  private stopping = false
+
+  stop() {
+    if (this.stopping) return
+    this.stopping = true
+    // Before streaming (or with an older server), only the fetch can be stopped.
+    if (!this.stream) return this.abort()
+    // Wait for the stream to report cancellation or a result already committed.
+    void api("streams/" + this.stream + "/cancel", {}, "POST", AbortSignal.timeout(3000))
+      .catch(() => this.abort())
+  }
+}
+
+export async function ask(
+  path: string,
+  req: Ask,
+  update: (event: AnswerUpdate) => void,
+  controller: AnswerController,
+): Promise<Target> {
   if (req.mode === "mock") return api<Target>(path, req)
-  const r = await request(path, req, "POST", "application/x-ndjson")
+  return streamed<Target>(path, req, update, controller)
+}
+export async function streamed<T>(
+  path: string,
+  req: unknown,
+  update: (event: AnswerUpdate) => void,
+  controller: AnswerController,
+): Promise<T> {
+  const r = await request(path, req, "POST", "application/x-ndjson", controller.signal)
+  controller.stream = r.headers.get("X-Folio-Stream")
   // A server started before a frontend rebuild may still return a single target.
   if (r.headers.get("content-type")?.startsWith("application/json")) return r.json()
-  const interrupted = "回答の受信が途中で止まりました。会話を再読み込みして確認してください。"
+  const interrupted = "回答の受信が途中で止まりました。"
   if (!r.body) throw Error(interrupted)
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
   let rest = ""
-  let target: Target | undefined
   try {
     for (;;) {
       const { value, done } = await reader.read()
-      if (done) {
-        if (target) return target
-        throw Error(interrupted)
-      }
-      const lines = (rest + value).split("\n")
-      rest = lines.pop()!
+      // A disconnect can leave a complete last event without its newline.
+      const lines = (rest + (value ?? "")).split("\n")
+      if (!done) rest = lines.pop()!
       for (const line of lines) {
         if (!line) continue
-        const event: AnswerEvent = JSON.parse(line)
+        const event: AnswerEvent<T> = JSON.parse(line)
         if (event.type === "error") throw Error(event.text)
-        if (event.type === "done") target = event.target
-        else update(event)
+        if (event.type === "cancelled") {
+          controller.abort()
+          throw controller.signal.reason
+        }
+        if (event.type === "done") return event.target
+        update(event)
       }
+      if (done) throw Error(interrupted)
     }
   } catch (err) {
     void reader.cancel().catch(() => {})

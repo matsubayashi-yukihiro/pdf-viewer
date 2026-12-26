@@ -46,7 +46,7 @@ def inspect_page(doc, p, box, offset, selection):
         area = pdf.Rect(box) if box else bounds
         if area.is_empty or not bounds.contains(area):
             raise ValueError("範囲をページ内で指定してください。")
-        # Folio stores anchors in native PDF space (bottom-left, including CropBox
+        # The viewer stores anchors in native PDF space (bottom-left, including CropBox
         # offset). Both the image renderer and the viewer expect that convention.
         anchor = list(area * ~page.transformation_matrix) if box else None
         rows = []

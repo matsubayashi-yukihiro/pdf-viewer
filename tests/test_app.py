@@ -1,6 +1,8 @@
+import asyncio
 import base64
 import json
 import shutil
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import unquote
@@ -13,7 +15,7 @@ from fixtures import make
 
 from folio import codex, llm, markup, naming, sections
 from folio import storage as st
-from folio.app import app
+from folio.app import app, cancel_stream, stream_result
 from folio.document_tools import DocumentTools
 
 HEAD = {"X-Folio": "1"}
@@ -524,11 +526,12 @@ def test_html_math_refresh_keeps_reading_position_and_protects_threads(tmp_path,
     position = {"page": 1, "x": 280, "y": 352, "scale": "1.25", "rotation": 0}
     html = "<h1>Section</h1><math><mi>x</mi></math>"
     with st.db(True) as con:
-        for doc in ("math", "marked", "plain"):
+        for doc in ("math", "marked", "plain", "same_layout"):
             st.path(doc).with_suffix(".html").write_text("plain" if doc == "plain" else html)
             with pdf.open() as old:
                 old.new_page().insert_text((50, 50), "OldLayout")
-                old.set_metadata({"creator": "Chromium"})
+                creator = "Folio HTML v2 (Chromium)" if doc == "same_layout" else "Chromium"
+                old.set_metadata({"creator": creator})
                 old.set_toc([[1, "Section", 1]])
                 old.save(st.path(doc))
             con.execute(
@@ -542,7 +545,7 @@ def test_html_math_refresh_keeps_reading_position_and_protects_threads(tmp_path,
     with pdf.open(st.path("math")) as changed:
         assert changed.metadata["creator"] == st.HTML_CREATOR
         assert "𝑥" in changed[0].get_text()
-    for doc in ("marked", "plain"):
+    for doc in ("marked", "plain", "same_layout"):
         with pdf.open(st.path(doc)) as untouched:
             assert "OldLayout" in untouched[0].get_text()
 
@@ -624,6 +627,40 @@ def test_native_ollama(client, tmp_path, monkeypatch):
     assert c.post(scan + "/preview", json=dict(q="?", origin=PAGE, mode="live")).status_code == 422
 
 
+def test_cancel_only_requested_stream_before_save(monkeypatch):
+    monkeypatch.setattr(app.state, "streams", {}, raising=False)
+    release = threading.Event()
+    saved = []
+
+    def generate(emit):
+        emit("delta", "途中")
+        assert release.wait(5)
+        return "遅れて完了"
+
+    def save(text):
+        saved.append(text)
+        return {"answer": text}
+
+    async def exercise():
+        first = stream_result("first", generate, save)
+        second = stream_result("second", generate, save)
+        try:
+            for stream in (first, second):
+                assert json.loads(await anext(stream)) == {"type": "delta", "text": "途中"}
+            assert await cancel_stream("first") == {"cancelled": True}
+            assert [json.loads(line) async for line in first] == [{"type": "cancelled"}]
+            assert await cancel_stream("first") == {"cancelled": False}
+        finally:
+            release.set()
+        assert [json.loads(line) async for line in second] == [
+            {"type": "done", "target": {"answer": "遅れて完了"}}
+        ]
+        assert not app.state.streams
+
+    asyncio.run(exercise())
+    assert saved == ["遅れて完了"]
+
+
 @pytest.mark.parametrize("native", [False, True])
 @pytest.mark.parametrize("finished", [False, True])
 def test_http_stream(client, tmp_path, monkeypatch, native, finished):
@@ -701,7 +738,9 @@ def test_truncated_http_answer_is_not_saved(client, tmp_path, monkeypatch, nativ
         reply = client.post(path + "/ask", json=result_req)
         assert reply.status_code == 502 and "出力上限" in reply.json()["detail"]
     else:
-        last = stream_events(client, path, **req)[-1]
+        events = stream_events(client, path, **req)
+        assert events[-2] == {"type": "delta", "text": message["content"]}
+        last = events[-1]
         assert last["type"] == "error" and "出力上限" in last["text"]
     assert not client.get(path).json()["threads"]
 
@@ -1107,6 +1146,7 @@ def test_dynamic_search_and_isolation(client, tmp_path, monkeypatch, stub):
         "search_document",
         "read_section",
         "inspect_pdf",
+        "run_python",
     }
     trace = client.get(path).json()["threads"][0]["messages"][-1]["trace"]
     sources = {s["p"]: s for s in trace["sources"]}
@@ -1216,6 +1256,25 @@ def test_pdf_scope_and_vision_enforced_in_tools(client, tmp_path, monkeypatch, s
     assert not tools.call("inspect_pdf", {**inspect, "image": True})["success"]
     assert not tools.call("read_pages", {**read, "end": 1, "image": True})["success"]
     assert tools.call("inspect_pdf", inspect)["success"]
+
+
+def test_selection_calculation_has_no_document_access(client, tmp_path, monkeypatch, stub):
+    path = load(client, tmp_path / "slides.pdf")
+    monkeypatch.setenv("STUB_MODE", "calculation")
+    origin = dict(type="rect", p=1, boxes=[dict(p=1, box=[40, 350, 200, 430])])
+    events = stream_events(client, path, q="検算と作図", origin=origin, scope="selection")
+    assert events[-1]["type"] == "done"
+    assert any("Python" in e.get("text", "") for e in events)
+    calls = [json.loads(line) for line in stub.read_text().splitlines()]
+    setup = next(m["params"] for m in calls if m["method"] == "thread/start")
+    assert [t["name"] for t in setup["dynamicTools"]] == ["run_python"]
+    trace = client.get(path).json()["threads"][0]["messages"][-1]["trace"]
+    assert trace["scope"] == "selection" and not trace["additional"]
+    run, = trace["calculations"]
+    assert run["ok"] and "plt.plot" in run["code"] and "42" in run["output"]
+    plot = client.get("/api/plots/" + run["plots"][0])
+    assert plot.headers["content-type"] == "image/png" and plot.content.startswith(b"\x89PNG")
+    assert client.get("/api/plots/no-such-plot").status_code == 404
 
 
 def test_pdf_scan_and_layout_pagination(client, tmp_path, stub, monkeypatch):

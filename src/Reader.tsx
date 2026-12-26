@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type MutableRefObject,
@@ -37,8 +38,10 @@ import {
 } from "./api"
 import { Engine, type Outline } from "./engine"
 import { Icon } from "./ui"
+import { Sidebar } from "./Sidebar"
 
 export interface ReaderProps {
+  visible: boolean
   doc: Doc
   view: View
   history: Position[]
@@ -55,12 +58,13 @@ export interface ReaderProps {
 }
 
 export function Reader(props: ReaderProps) {
-  const { doc, view, engine, progress, threads, active, draft, update, start } = props
+  const { doc, view, engine, progress, threads, active, draft, update, start, visible } = props
   const callbacks = useRef(props)
   callbacks.current = props
   const panel = useRef<HTMLDivElement>(null)
   const rail = useRef<HTMLDivElement>(null)
   const currentThumb = useRef<HTMLButtonElement>(null)
+  const railScroll = useRef(0)
   const [page, setPage] = useState(view.position?.page || 1)
   const [field, setField] = useState(String(page))
   const [scale, setScale] = useState(100)
@@ -84,7 +88,8 @@ export function Reader(props: ReaderProps) {
       getSelection()?.removeAllRanges()
   }
   useLayoutEffect(() => {
-    const pdf = (engine.current = new Engine(
+    if (!visible) return
+    const pdf = (engine.current ??= new Engine(
       panel.current!,
       doc.id,
       view.position,
@@ -100,11 +105,19 @@ export function Reader(props: ReaderProps) {
         outline: setOutline,
         back: setBack,
         ready: () => setReady(true),
-        error: (msg) => callbacks.current.report(msg),
+        error: (msg) => {
+          // A failed load shouldn't be kept for the next visit, or show
+          // its error over a different document that is now in front.
+          if (callbacks.current.visible) callbacks.current.report(msg)
+          engine.current?.destroy()
+          engine.current = null
+        },
         open: (t) => callbacks.current.open(t),
       },
       props.history,
     ))
+    pdf.resume()
+    if (rail.current) rail.current.scrollTop = railScroll.current
     const key = (e: KeyboardEvent) => {
       if (document.querySelector("dialog[open]")) return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
@@ -134,18 +147,24 @@ export function Reader(props: ReaderProps) {
       document.removeEventListener("pointerdown", dismiss, true)
       window.removeEventListener("keydown", key)
       cancelAnimationFrame(drag.current?.frame || 0)
-      // Read the viewport before React removes it, even on a switch during
-      // the scroll debounce. Only the active tab owns PDF.js and its worker.
-      const position = pdf.position()
-      if (position) callbacks.current.update({ position })
-      pdf.destroy()
+      drag.current = undefined
+      setSelection(undefined)
+      railScroll.current = rail.current?.scrollTop || 0
+      pdf.suspend()
+    }
+  }, [doc.id, visible])
+  useLayoutEffect(() => {
+    return () => {
+      engine.current?.destroy()
       engine.current = null
     }
   }, [doc.id])
   useEffect(() => {
+    if (!visible) return
     engine.current?.setMarks(view.marks === false ? [] : threads, draft ? "" : active, draft)
-  }, [ready, threads, active, draft, view.marks])
+  }, [visible, ready, threads, active, draft, view.marks])
   useEffect(() => {
+    if (!visible) return
     const parent = rail.current,
       button = currentThumb.current
     if (!button || !parent) return
@@ -153,7 +172,7 @@ export function Reader(props: ReaderProps) {
       a = parent.getBoundingClientRect()
     if (b.top < a.top + 6 || b.bottom > a.bottom - 6)
       parent.scrollTop += b.top - a.top - (a.height - b.height) / 2
-  }, [page, toc, view.rail])
+  }, [visible, page, toc, view.rail])
   const showSelection = (o: Origin, x: number, y: number) => {
     const r = panel.current!.getBoundingClientRect()
     engine.current?.select(o)
@@ -226,10 +245,43 @@ export function Reader(props: ReaderProps) {
     setToc(false)
     update({ rail: true })
   }
+  // Switching tabs and index progress updates don't change the page list.
+  const thumbnails = useMemo(() => {
+    if (!view.rail || toc) return null
+    const marked = new Set(view.marks === false ? [] : threads.map((t) => t.origin.p))
+    return Array.from({ length: doc.total }, (_, i) => {
+      const p = i + 1
+      return (
+        <button
+          key={p}
+          ref={p === page ? currentThumb : null}
+          className="mini"
+          aria-current={p === page ? "page" : undefined}
+          aria-label={p + "ページ"}
+          onClick={() => {
+            engine.current?.goPage(p)
+            if (innerWidth <= 1080) update({ rail: false })
+          }}
+        >
+          <span className="thumb">
+            <img loading="lazy" alt="" src={imageUrl(doc.id, p, undefined, 400)} />
+          </span>
+          {p}
+          {marked.has(p) && <span className="mini-dot" />}
+        </button>
+      )
+    })
+  }, [view.rail, toc, view.marks, threads, doc.id, doc.total, page, engine, update])
   return (
     <>
       {view.rail && (
-        <nav className={"rail" + (toc ? " toc" : "")}>
+        <Sidebar
+          as="nav"
+          key={toc ? "toc" : "pages"}
+          className={"rail" + (toc ? " toc" : "")}
+          label={toc ? "しおりの幅" : "ページ一覧の幅"}
+          storageKey={toc ? "folio-toc-width" : "folio-pages-width"}
+        >
           <div className="railhead">
             {toc ? "しおり" : "ページ"}
             <Icon name={PanelLeft} title="ページ一覧を閉じる" action={() => update({ rail: false })} />
@@ -252,32 +304,9 @@ export function Reader(props: ReaderProps) {
                     {item.title}
                   </button>
                 ))
-              : Array.from({ length: doc.total }, (_, i) => i + 1).map((p) => (
-                  <button
-                    key={p}
-                    ref={p === page ? currentThumb : null}
-                    className="mini"
-                    aria-current={p === page ? "page" : undefined}
-                    aria-label={p + "ページ"}
-                    onClick={() => {
-                      nav(p)
-                      if (innerWidth <= 1080) update({ rail: false })
-                    }}
-                  >
-                    <img
-                      className="thumb"
-                      loading="lazy"
-                      alt=""
-                      src={imageUrl(doc.id, p, undefined, 205)}
-                    />
-                    {p}
-                    {view.marks !== false && threads.some((t) => t.origin.p === p) && (
-                      <span className="mini-dot" />
-                    )}
-                  </button>
-                ))}
+              : thumbnails}
           </div>
-        </nav>
+        </Sidebar>
       )}
       <section className="reader">
         <div className="tools">
@@ -298,8 +327,8 @@ export function Reader(props: ReaderProps) {
               onChange={(e) => setField(e.target.value)}
               onFocus={(e) => e.target.select()}
               onBlur={() => {
-                if (+field !== page && Number.isInteger(+field)) nav(+field)
                 setField(String(page))
+                if (+field !== page && Number.isInteger(+field)) nav(+field)
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") e.currentTarget.blur()

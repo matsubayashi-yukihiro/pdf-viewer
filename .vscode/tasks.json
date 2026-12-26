@@ -2,7 +2,7 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Folio: 状態を確認",
+      "label": "llm-doc-viewer: 状態を確認",
       "type": "process",
       "command": "${workspaceFolder}/start.sh",
       "args": ["--status"],
@@ -10,7 +10,7 @@
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
-      "label": "Folio: 起動・再起動",
+      "label": "llm-doc-viewer: 起動・再起動",
       "type": "process",
       "command": "${workspaceFolder}/start.sh",
       "args": ["--restart"],

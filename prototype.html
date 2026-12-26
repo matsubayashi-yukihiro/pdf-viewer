@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<title>AURA H1 取扱説明書.pdf — Folio</title>
+<title>AURA H1 取扱説明書.pdf — llm-doc-viewer</title>
 <style>
 :root {
   --ink:#202126; --sub:#666a72; --muted:#767a82; --line:#e4e5e8;
@@ -35,9 +35,6 @@ svg{display:block}
 .icon{width:32px;height:32px;flex:none;color:#52565e}
 .sep{width:1px;height:20px;flex:none;background:var(--line)}
 .top{position:relative;z-index:4;display:flex;align-items:center;height:var(--top);flex:none;padding:0 22px;gap:20px;border-bottom:1px solid var(--line);user-select:none}
-.brand{display:flex;gap:8px;align-items:center;color:#17181b;font:700 25px/1 Arial,sans-serif;letter-spacing:-1.2px}
-.brand svg{width:30px;height:32px}
-.top .sep{height:24px}
 .docname,.top-actions,.group,.panelhead,.railhead,.tools,.source-title,.branch-bar,.field-tools,.answer-label,.source-row,.input-options,.menu-title,.dialoghead{display:flex;align-items:center}
 .docname{min-width:0;gap:10px;font-weight:600;font-size:14px;letter-spacing:.02em}
 .docname svg{flex:none}
@@ -307,14 +304,11 @@ dialog p{background:var(--hover);color:var(--sub);border-radius:9px;font-size:13
   .chat{position:absolute;top:0;right:0;bottom:0;width:min(398px,92vw)!important;box-shadow:-4px 0 20px #181c2921;z-index:5}
   #splitter,.top-actions span,#help span{display:none}
   .top-actions button,.top-actions .primary{margin:0;width:33px;padding:0;border:0}
-  .top .sep{display:none}
   .top{padding:0 12px}
-  .brand{font-size:21px;gap:5px}
-  .brand svg{width:26px}
   .docname{font-size:13px}
 }
 @media(max-width:520px){
-  .docname svg,.brand span,.reader.tiny #search,.reader.tiny #prev,.reader.tiny #next{display:none}
+  .docname svg,.reader.tiny #search,.reader.tiny #prev,.reader.tiny #next{display:none}
   .tools{gap:0}
   .top{gap:8px}
   .page-total{margin-right:0}
@@ -425,15 +419,6 @@ dialog p{background:var(--hover);color:var(--sub);border-radius:9px;font-size:13
 </defs></svg>
 
 <header class="top">
-  <div class="brand">
-    <svg viewBox="0 0 32 32" aria-hidden="true">
-      <path fill="#ed5933" d="M2 6.5Q2 5 3.5 5.5L12 8.6Q14.4 9.5 14.4 12V29L3.8 25.2Q2 24.6 2 22.8Z"/>
-      <path fill="#ff9764" d="M17 9.5Q17 7 19 5.8L26 2V20.2Q26 21.4 24.6 22.2L17 27Z"/>
-      <path fill="#ed5933" d="M17 12Q17 9.6 19.8 8.6L28.8 5.4Q30.4 5 30.4 6.7V22.8Q30.4 24.5 28.6 25.1L17 29Z"/>
-      <path fill="#ffe2d5" d="M17 17L30.4 12.2V15.4L17 20.3Z"/>
-    </svg><span>Folio</span>
-  </div>
-  <div class="sep"></div>
   <div class="docname">
     <svg width="22" height="25" viewBox="0 0 24 27" aria-hidden="true">
       <path d="M5 2h10l6 6v15q0 2-2 2H5q-2 0-2-2V4q0-2 2-2Z" stroke="#9da1a7" fill="white" stroke-width="1.3"/>
@@ -446,7 +431,7 @@ dialog p{background:var(--hover);color:var(--sub);border-radius:9px;font-size:13
   </div>
   <div class="top-actions">
     <button id="help" title="使い方" data-icon="help"><span>使い方</span></button>
-    <button id="threads" title="会話一覧" data-icon="history" aria-haspopup="true"><span>会話一覧</span></button>
+    <button id="threads" title="履歴" data-icon="history" aria-haspopup="true"><span>履歴</span></button>
     <button id="newChat" class="primary" title="新しい会話" data-icon="plus" aria-haspopup="true"><span>新しい会話</span></button>
   </div>
 </header>
@@ -665,11 +650,11 @@ dialog p{background:var(--hover);color:var(--sub);border-radius:9px;font-size:13
   <button class="icon" data-icon="x" title="検索を閉じる" id="dismissSearch"></button>
 </div>
 <dialog id="guide">
-  <div class="dialoghead">Folio の使い方<button class="icon" title="閉じる" data-icon="x" data-dismiss></button></div>
+  <div class="dialoghead">llm-doc-viewer の使い方<button class="icon" title="閉じる" data-icon="x" data-dismiss></button></div>
   <ol>
     <li>本文をドラッグして選ぶか、上部の「範囲選択」で表を囲みます。近くに出る「質問」を押して、右側で内容を確認してから送信します。</li>
     <li>「ここから分岐」を押すと、その発言までの履歴を引き継いだタブが開きます。「メイン」や「分岐 1」などのタブで会話を切り替えます。続けて質問するときは、そのまま入力して送信します。</li>
-    <li>別の箇所からも質問してみてください。紙面の吹き出しや「会話一覧」から元の会話を開けます。</li>
+    <li>別の箇所からも質問してみてください。紙面の吹き出しや「履歴」から元の会話を開けます。</li>
     <li>回答の出典を開いた後は「元の位置に戻る」で読んでいた場所へ戻れます。</li>
     <li>右側の境界線を左右にドラッグして幅を調整できます。閉じた会話はツールバーの吹き出しで再表示できます。</li>
   </ol>
@@ -1264,6 +1249,7 @@ function addExchange(q,origin=null) {
   else current.root=user;
   tab.tip={role:'answer',...answer,parent:user,children:[],tabId:tab.id};
   user.children.push(tab.tip);
+  current.updated=performance.now();
   tab.firstQuestion ||= q;
   tab.input='';
 }
@@ -1528,6 +1514,7 @@ function beginBranch(m) {
   rememberTab();
   const tab=makeTab(current.tabs.at(-1).id+1,m,current.active.id);
   current.tabs.push(tab);
+  current.updated=performance.now();
   showTab(tab);
   question.focus({preventScroll:true});
 }
@@ -1633,11 +1620,11 @@ $('#newChat').onclick=()=>{
   if(current.origin.boxes.length) items.push(null,{icon:'plus',label:'同じ箇所から新しい会話',run:()=>startDraft(current.origin)});
   openMenu($('#newChat'),items,'質問の対象');
 };
-$('#threads').onclick=()=>openMenu($('#threads'),threads.slice().reverse().map(t=>{
+$('#threads').onclick=()=>openMenu($('#threads'),threads.slice().sort((a,b)=>b.updated-a.updated).map(t=>{
   return {label:t.root.text,icon:typeIcons[t.origin.type],selected:t===current&&!draft,
     sub:pageLabel(t.origin)+(t.origin.p?'　'+titles[t.origin.p-1]:'')+(t.tabs.length>1?'　·　'+t.tabs.length+' タブ':''),
     run:()=>openThread(t,true)};
-}),'会話一覧　'+threads.length);
+}),'履歴　'+threads.length);
 $('#scope').onclick=()=>{
   const o=draft||current.origin, available=['all'];
   if(o.p) available.push('page');

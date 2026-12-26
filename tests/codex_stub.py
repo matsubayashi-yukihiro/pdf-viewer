@@ -20,7 +20,9 @@ def model(name, default, *levels):
     }
 
 
-assert sys.argv[1:] == ["app-server", "--listen", "stdio://"]
+assert sys.argv[1:] == [
+    "app-server", "--listen", "stdio://", "-c", "notify=[]", "-c", "tui.notifications=false"
+]
 mode = os.getenv("STUB_MODE")
 turns = 0
 with open(os.environ["STUB_LOG"], "a") as log:
@@ -95,7 +97,15 @@ with open(os.environ["STUB_LOG"], "a") as log:
                 )
                 return json.loads(next(sys.stdin))
 
-            if mode == "tools":
+            if "search_files" in tools:
+                assert not call("read_pages", dict(
+                    file=1, start=1, end=1, image=False, layout=False
+                ))["result"]["success"]
+                matches = call("search_files", dict(query="reading.md", offset=0))["result"]
+                hit, = json.loads(matches["contentItems"][0]["text"])["hits"]
+                source = call("read_source", dict(file=hit["file"], query="", offset=0))["result"]
+                assert source["success"] and "file-preview" in str(source)
+            elif mode == "tools":
                 query = {"query": "Calibration", "start": 1}
                 assert "error" in call("search_document", query, turnId="other")
                 assert not call("search_document", {**query, "doc": "other"})["result"]["success"]
@@ -125,6 +135,8 @@ with open(os.environ["STUB_LOG"], "a") as log:
                 result = call("read_pages", args)["result"]
                 assert result["success"] and "回転前の幅" in result["contentItems"][0]["text"]
                 if mode == "browser":
+                    # The opening page is a starting point. Fetch a page outside its neighbors.
+                    assert call("read_pages", {**args, "start": 4, "end": 4})["result"]["success"]
                     args = {"page": 1, "box": [40, 100, 270, 165], "image": True, "offset": 0}
                     crop = call("inspect_pdf", args)["result"]["contentItems"]
                     ref = json.loads(crop[0]["text"])["画像参照"]
@@ -137,6 +149,13 @@ with open(os.environ["STUB_LOG"], "a") as log:
                     crop = call("inspect_pdf", args)["result"]["contentItems"]
                     assert "Diagram A" in crop[0]["text"] and "基準線" in crop[0]["text"]
                     assert crop[1]["imageUrl"].startswith("data:image/png;base64,")
+            if mode == "calculation" or "search_files" in tools:
+                assert "run_python" in tools
+                assert not call("run_python", dict(code="print(7)", cwd=".."))["result"]["success"]
+                code = "import matplotlib.pyplot as plt\nprint(6*7)\nplt.plot([0,1],[0,42])\nplt.show()"
+                calc = call("run_python", dict(code=code))["result"]
+                assert calc["success"] and "42" in calc["contentItems"][0]["text"]
+                assert calc["contentItems"][1]["imageUrl"].startswith("data:image/png;base64,")
             item = {
                 "id": "m",
                 "type": "agentMessage",

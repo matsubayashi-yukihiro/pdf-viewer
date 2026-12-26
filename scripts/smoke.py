@@ -12,6 +12,94 @@ from folio import llm, storage
 from folio.app import app
 
 
+def check_analysis(c):
+    """End-to-end tool calls with generated material only."""
+    assert c.get("/api/library").json()["count"] == 0
+    for name, text in [
+        ("motion.md", "# Motion\nDistance = speed times time."),
+        ("cooling.md", "# Cooling\nT(0) = 8. The governing equation is dT/dt = -T."),
+    ]:
+        note = c.post("/api/import", files={"file": (name, text.encode())}).raise_for_status().json()
+        storage.index(note["id"])
+    version = c.get("/api/library/files").json()["version"]
+    query = "冷却 (cooling) のノートだけを探し、原文を読んで、Pythonで t=0 から 2 まで数値積分してグラフ化。t=2 での値を小数第2位まで示し解析解で検算して。"
+    target = c.post("/api/library/ask", json=dict(
+        q=query, selection=dict(version=version), connection={"mode":"live", **llm.config()},
+    )).raise_for_status().json()
+    turn = c.get("/api/library/threads/" + target["thread"]).json()[0]
+    trace = turn["trace"]
+    print(turn["answer"], trace["searches"], trace["reads"])
+    assert trace["task"] == "search" and not trace["batches"] and "1.08" in turn["answer"]
+    assert len({r["file"] for r in trace["reads"]}) == 1
+    assert trace["matches"][0]["name"] == "cooling.md"
+    key = next(k for run in trace["calculations"] if run["ok"] for k in run["plots"])
+    plot = c.get("/api/plots/" + key).raise_for_status().content
+    assert plot.startswith(b"\x89PNG")
+    print("Saved graph", len(plot), "bytes")
+
+    with pdf.open() as article:
+        page = article.new_page()
+        page.insert_text((50, 100), "Eq. (1): Integral of x^2 from x=0 to x=3 equals 12.")
+        data = article.tobytes()
+    doc = c.post("/api/import", files={"file": ("example.pdf", data)}).raise_for_status().json()
+    base = "/api/docs/" + doc["id"]
+    req = dict(
+        mode="live", scope="search", origin={"type": "page", "p": 1},
+        q="ここを検算して。元の式と計算結果が合うか、出典付きで短く教えて。",
+    )
+    preview = c.post(base + "/preview", json=req).raise_for_status().json()
+    c.post(base + "/ask", json={**req, "confirm": preview["confirm"]}).raise_for_status()
+    reply = c.get(base).json()["threads"][0]["messages"][-1]
+    trace = reply["trace"]
+    print(reply["text"], trace["calculations"])
+    assert trace["cited"] == [1] and any(s.get("original") for s in trace["additional"])
+    assert "12" in reply["text"] and "9" in reply["text"]
+    assert any(run["ok"] and "9" in run["output"] for run in trace["calculations"])
+
+
+def check_library(c):
+    assert c.get("/api/library").json()["count"] == 0
+    connection = {"mode": "live", **llm.config()}
+    docs = []
+    for name, text in [
+        ("spring.md", "# Spring\nA spring of stiffness 8 N/m obeys F = k x."),
+        ("pendulum.md", "# Pendulum\nA simple pendulum has a period of 3 seconds."),
+    ]:
+        doc = c.post("/api/import", files={"file": (name, text.encode())}).raise_for_status().json()
+        docs.append(doc["id"])
+
+    def ask(q, task="auto", ids=None):
+        version = c.get("/api/library/files").json()["version"]
+        r = c.post(
+            "/api/library/ask",
+            json=dict(
+                task=task, q=q, selection=dict(version=version, ids=ids), connection=connection
+            ),
+        )
+        print(task, r.status_code, r.text)
+        target = r.raise_for_status().json()
+        turn = c.get("/api/library/threads/" + target["thread"]).json()[0]
+        print(turn["trace"]["task"], turn["answer"])
+        return turn
+
+    turn = ask("両方のファイルを「力学」フォルダにまとめてフォルダ分けしてください。")
+    assert turn["trace"]["moves"] == 2
+    c.post("/api/library/turns/" + turn["id"] + "/apply").raise_for_status()
+    assert c.get("/api/library").json()["folders"][0]["count"] == 2
+    review = ask("2つの実験を比較し、数値と単位を含め2文でレビューしてください。", "review")
+    assert "8" in review["answer"] and "3" in review["answer"]
+    for task in ("markdown", "html"):
+        turn = ask(
+            "この文書を読む短い教科書を作ってください。例題では x=2 m での力を求め、全体を300字以内にします。",
+            task,
+            docs[:1],
+        )
+        doc = turn["created"]
+        body = c.get("/api/docs/" + doc["id"] + "/download").raise_for_status().text
+        print(doc["name"], doc["total"], body[:400])
+        assert doc["format"] == task and "16" in body and doc["total"] >= 1
+
+
 def check_markup(c):
     cases = [
         (
@@ -75,6 +163,11 @@ def run(manual=False, codex=False):
     with tempfile.TemporaryDirectory() as folder:
         storage.HOME = Path(folder)
         with TestClient(app, headers={"X-Folio": "1"}) as c:
+            if "--analysis" in sys.argv:
+                assert codex
+                return check_analysis(c)
+            if "--library" in sys.argv:
+                return check_library(c)
             if manual:
                 d = c.post("/api/sample").json()
                 origin = {"type": "rect", "p": 3, "boxes": [{"p": 3, "box": [42, 360, 530, 530]}]}
@@ -83,7 +176,7 @@ def run(manual=False, codex=False):
                 with pdf.open() as doc:
                     page = doc.new_page()
                     page.insert_text(
-                        (40, 80), "Folio test manual. Eco mode: 45 hours. Normal mode: 30 hours."
+                        (40, 80), "llm-doc-viewer test manual. Eco mode: 45 hours. Normal mode: 30 hours."
                     )
                     if codex:
                         page.draw_rect((45, 130, 240, 230), fill=(0, 0, 1))

@@ -36,6 +36,7 @@ type Props<T extends Item> = {
   rename?: (tab: T) => void
   close?: (id: string) => void
   menu?: (tab: T, x: number, y: number) => void
+  home?: () => void
 }
 
 export function TabStrip<T extends Item>({
@@ -50,6 +51,7 @@ export function TabStrip<T extends Item>({
   rename,
   close,
   menu,
+  home,
 }: Props<T>) {
   const documents = id === "documentTabs"
   const list = useRef<HTMLDivElement>(null)
@@ -162,8 +164,8 @@ export function TabStrip<T extends Item>({
       <div
         id={id}
         ref={list}
-        role="tablist"
-        aria-label={documents ? "開いている文書" : "会話の分岐"}
+        role={home ? "presentation" : "tablist"}
+        aria-label={home ? undefined : "会話の分岐"}
       >
         {items.map((item, i) => {
           const current = item.id === active
@@ -215,10 +217,17 @@ export function TabStrip<T extends Item>({
                     rename(item)
                   } else if (e.key === "Delete" && close && !item.pinned) {
                     e.preventDefault()
-                    tabs()[i + 1 < n ? i + 1 : i - 1]?.focus()
+                    const next = tabs()[i + 1 < n ? i + 1 : i - 1]
+                    if (next) next.focus()
+                    else if (home) document.getElementById("libraryTab")?.focus()
                     close(item.id)
                   } else if (step || e.key === "Home" || e.key === "End") {
                     e.preventDefault()
+                    if (home && (e.key === "Home" || i + step < 0 || i + step >= n)) {
+                      document.getElementById("libraryTab")?.focus()
+                      home()
+                      return
+                    }
                     const j = step ? (i + n + step) % n : e.key === "Home" ? 0 : n - 1
                     tabs()[j].focus()
                     select(items[j])

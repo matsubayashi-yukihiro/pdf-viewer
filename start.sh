@@ -9,7 +9,7 @@ check_folio_server() {
     local listener cmd
     folio_pid=""
     [[ $port =~ ^[0-9]+$ ]] || { echo "FOLIO_PORT の値を確認してください。" >&2; exit 1; }
-    echo "Folio  http://127.0.0.1:$port"
+    echo "llm-doc-viewer  http://127.0.0.1:$port"
     echo "起動フォルダー  $PWD"
     listener=$(ss -H -ltnp "src 127.0.0.1 and sport = :$port")
     if [[ -z $listener ]]; then
@@ -49,13 +49,13 @@ if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modu
     npm ci --no-audit --no-fund
 fi
 if [ ! -f dist/index.html ] || [ ! -d dist/pdf/cmaps ] || \
-    [ -n "$(find src index.html vite.config.ts tsconfig.json package-lock.json -newer dist/index.html -print -quit)" ]; then
+    [ -n "$(find src public index.html vite.config.ts tsconfig.json package-lock.json -newer dist/index.html -print -quit)" ]; then
     npm run build
 fi
 if [[ ${1:-} == --restart ]]; then
     check_folio_server
     if [[ -n $folio_pid ]]; then
-        echo "Folio の終了を待っています…"
+        echo "llm-doc-viewer の終了を待っています…"
         kill -TERM "$folio_pid"
         while kill -0 "$folio_pid" 2>/dev/null; do sleep 0.2; done
     fi

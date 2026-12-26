@@ -407,6 +407,7 @@ def plan(con, doc, req, config, previewed=None):
         q=req.q,
         mode=req.mode,
         provider=provider,
+        vision=bool(use_codex and config["vision"]),
         limit=limit,
         model=(req.model or config["model"]) if req.mode == "live" else "模擬回答",
         effort=(req.effort or config["effort"]) if use_codex else None,

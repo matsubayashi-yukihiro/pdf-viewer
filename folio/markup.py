@@ -11,7 +11,8 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import pymupdf as pdf
-from markdown_it import MarkdownIt
+
+from .markdown_math import markdown_parser
 
 
 class PaginationError(Exception):
@@ -32,7 +33,7 @@ def readable_source(source: Path, kind: str):
     """Read one imported file. Keep Markdown syntax and visible HTML structure."""
     text = decode(source.read_bytes(), kind)
     if kind == "markdown":
-        md = MarkdownIt("commonmark").enable(["table", "strikethrough"])
+        md = markdown_parser()
         tokens = md.parse(text)
         if not any(
             item.type in {"html_block", "html_inline"}
@@ -47,6 +48,7 @@ def readable_source(source: Path, kind: str):
 
 def chromium(html, target, mode):
     script = Path(__file__).resolve().parents[1] / "scripts" / "render-html.mjs"
+    read_output = mode in ("--read", "--structure")
     # Do not pass API keys, model settings or the original filename to the printer.
     env = {
         key: os.environ[key]
@@ -57,7 +59,7 @@ def chromium(html, target, mode):
         result = subprocess.run(
             ["node", script, target, *([mode] if mode else [])],
             input=html.encode(),
-            stdout=subprocess.PIPE if mode else subprocess.DEVNULL,
+            stdout=subprocess.PIPE if read_output else subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             env=env,
             timeout=60,
@@ -68,7 +70,7 @@ def chromium(html, target, mode):
         raise BrowserUnavailable
     if result.returncode:
         raise ValueError("HTML printing failed or the page has no visible content")
-    if mode:
+    if read_output:
         return json.loads(result.stdout)
 
 
@@ -134,11 +136,23 @@ def replace_external_images(body):
         image = following
 
 
-def render_markdown(source: Path, target: Path) -> int:
-    """Called under PDF_LOCK. Only the generated PDF is served to the browser."""
+def markdown_html(source: Path) -> tuple[str, bool]:
     text = decode(source.read_bytes(), "markdown")
-    html = MarkdownIt("commonmark").enable(["table", "strikethrough"]).render(text)
+    env = {}
+    html = markdown_parser().render(text, env)
+    return html, env.get("has_math", False)
 
+
+def print_markdown(html: str, target: Path):
+    # Chromium handles TeX typography and tables that Story cannot paginate.
+    style = CSS + "td, th { overflow-wrap: anywhere; vertical-align: middle; }"
+    chromium(
+        f'<!doctype html><html lang="ja"><style>{style}</style><body>{html}', target, "--markdown"
+    )
+
+
+def render_markdown(html: str, target: Path, creator: str) -> int:
+    """Called under PDF_LOCK. Only the generated PDF is served to the browser."""
     # An empty archive gives the layout engine no directory or URL to resolve
     # files against. Story lays out text, CSS and embedded images without a JS VM.
     story = pdf.Story(html, user_css=CSS, em=11.5, archive=pdf.Archive())
@@ -203,6 +217,7 @@ def render_markdown(source: Path, target: Path) -> int:
                 )
         if toc:
             doc.set_toc(toc)
+        doc.set_metadata({**doc.metadata, "creator": creator})
         doc.subset_fonts()
         doc.save(target, garbage=3, deflate=True)
         return doc.page_count

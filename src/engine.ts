@@ -1,9 +1,22 @@
-import { getDocument, GlobalWorkerOptions, AnnotationMode } from "pdfjs-dist"
+import {
+  getDocument,
+  GlobalWorkerOptions,
+  AnnotationEditorType,
+  AnnotationMode,
+  PagesMapper,
+  PDFWorker,
+  type PDFDocumentProxy,
+} from "pdfjs-dist"
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url"
 import { PDFViewer, PDFLinkService, PDFFindController, EventBus } from "pdfjs-dist/web/pdf_viewer.mjs"
 import type { Box, Origin, Position, Thread } from "./api"
 
 GlobalWorkerOptions.workerSrc = worker
+// PDF.js multiplexes document-specific loading tasks on an explicit worker.
+// Keep it until the last task (including any still loading) has released it.
+let sharedWorker: PDFWorker | undefined
+let workerUsers = 0
+
 export type Outline = { title: string; level: number; go: () => void }
 type Events = {
   page: (page: number) => void
@@ -18,6 +31,18 @@ type Events = {
 }
 type Page = ReturnType<PDFViewer["getPageView"]>
 const clamp = (x: number, high: number) => Math.max(0, Math.min(x, high))
+
+// PDF.js 5.4 checks getPage synchronously against a shared count. Loading
+// or closing another document overwrites it, even during a search. Keep
+// this wrapper independent of Engine: PDF.js retains its transport listener
+// after destroy, so capturing the viewer here would retain the entire panel.
+function bindPageCount(file: PDFDocumentProxy) {
+  const getPage = file.getPage.bind(file)
+  file.getPage = (n) => {
+    PagesMapper.instance.pagesNumber = file.numPages
+    return getPage(n)
+  }
+}
 
 // Convert via each page's viewport, including CropBox offsets, rotation and UserUnit.
 // Store the unscaled PDF coordinates only. Actual CSS dimensions may be rounded.
@@ -62,6 +87,8 @@ export class Engine {
   private pendingJump?: Origin
   private flashTimer = 0
   private saved?: Position
+  private suspended = false
+  private pendingFile?: PDFDocumentProxy
   private initialized = false
   private oldWidth = 0
   private oldHeight = 0
@@ -85,6 +112,9 @@ export class Engine {
       findController: this.find,
       removePageBorders: false,
       annotationMode: AnnotationMode.ENABLE,
+      // The viewer handles drops itself. PDF.js's editor registers document-wide
+      // drag handlers before it has initialized the editable annotation types.
+      annotationEditorMode: AnnotationEditorType.DISABLE,
       enableAutoLinking: false,
       ...{ abortSignal: signal },
       imageResourcesPath: "/pdf/web/images/",
@@ -127,6 +157,7 @@ export class Engine {
     eventBus.on("updatefindcontrolstate", count)
     this.observer = new ResizeObserver(() => {
       if (
+        this.suspended ||
         !this.initialized ||
         !panel.clientWidth ||
         (panel.clientWidth === this.oldWidth && panel.clientHeight === this.oldHeight)
@@ -143,6 +174,7 @@ export class Engine {
     })
     this.observer.observe(panel)
     this.task = getDocument({
+      worker: (sharedWorker ??= new PDFWorker()),
       url: "/api/docs/" + doc + "/file",
       cMapUrl: "/pdf/cmaps/",
       cMapPacked: true,
@@ -152,16 +184,19 @@ export class Engine {
       useWorkerFetch: true,
       enableXfa: false,
     })
+    workerUsers++
     this.task.promise
       .then(async (file) => {
         if (signal.aborted) return
+        bindPageCount(file)
         // PDFViewer starts its own first-page request in setDocument. If the
         // tab closes mid-request it can reject the *next* pages promise after
         // reset. Resolve the cached page here, while cancellation is ours.
         await file.getPage(1)
         if (signal.aborted) return
-        this.links.setDocument(file)
-        this.viewer.setDocument(file)
+        // Don't initialize auto zoom against a detached, zero-width panel.
+        if (this.suspended) this.pendingFile = file
+        else this.showFile(file)
         const list: Outline[] = []
         type Item = NonNullable<Awaited<ReturnType<typeof file.getOutline>>>[number]
         const add = (item: Item, level: number) => {
@@ -186,7 +221,46 @@ export class Engine {
         )
       })
   }
+  private showFile(file: PDFDocumentProxy) {
+    this.links.setDocument(file)
+    this.viewer.setDocument(file)
+  }
+  suspend() {
+    // Read before detaching: a scroll event and the debounced save may
+    // both still be pending when the user clicks the next tab.
+    const point = this.position()
+    this.suspended = true
+    clearTimeout(this.timer)
+    cancelAnimationFrame(this.frame)
+    this.frame = 0
+    this.selection = undefined
+    if (!point) return
+    this.saved = point
+    this.events.save(point)
+    // Don't retain the full PDF.js scroll buffer for every idle tab.
+    const bounds = this.panel.getBoundingClientRect()
+    const offscreen = [...this.viewer.getCachedPageViews()].filter((page: Page) => {
+      const rect = page.div.getBoundingClientRect()
+      return rect.bottom <= bounds.top || rect.top >= bounds.bottom
+    })
+    for (const page of offscreen) page.destroy()
+  }
+  resume() {
+    if (!this.suspended) return
+    this.suspended = false
+    if (this.pendingFile) {
+      this.showFile(this.pendingFile)
+      this.pendingFile = undefined
+    }
+    if (!this.initialized || !this.saved) return
+    const resized =
+      this.oldWidth !== this.panel.clientWidth || this.oldHeight !== this.panel.clientHeight
+    this.oldWidth = this.panel.clientWidth
+    this.oldHeight = this.panel.clientHeight
+    this.restore(this.saved, resized)
+  }
   destroy() {
+    if (this.controller.signal.aborted) return
     this.observer.disconnect()
     this.controller.abort()
     this.initialized = false
@@ -197,14 +271,23 @@ export class Engine {
     this.viewer.setDocument(null as never)
     // Terminating PDF.js during its initial handshake throws inside the worker.
     // The abort signal above already prevents a late load from touching the UI.
-    const release = () => this.task.destroy()
+    const release = async () => {
+      try {
+        await this.task.destroy()
+      } finally {
+        if (--workerUsers === 0) {
+          sharedWorker?.destroy()
+          sharedWorker = undefined
+        }
+      }
+    }
     void this.task.promise.then(release, release)
   }
   page(n: number) {
     return this.viewer.getPageView(n - 1)
   }
   position(): Position | undefined {
-    if (!this.initialized || !this.panel.clientWidth) return
+    if (this.suspended || !this.initialized || !this.panel.clientWidth) return
     const page = this.viewer.currentPageNumber,
       v = this.page(page)
     const a = this.panel.getBoundingClientRect(),
@@ -230,11 +313,11 @@ export class Engine {
     clearTimeout(this.timer)
     this.timer = window.setTimeout(() => this.events.save(point), 100)
   }
-  private restore(point: Position) {
+  private restore(point: Position, rescale = true) {
     const v = this.page(point.page)
     if (!v) return
     if (this.viewer.pagesRotation !== point.rotation) this.viewer.pagesRotation = point.rotation
-    this.viewer.currentScaleValue = point.scale
+    if (rescale) this.viewer.currentScaleValue = point.scale
     const [x, y] = v.viewport.convertToViewportPoint(point.x, point.y)
     const a = this.panel.getBoundingClientRect(),
       b = v.div.getBoundingClientRect()
@@ -364,6 +447,7 @@ export class Engine {
     return { type: "rect", p, boxes: [box] }
   }
   select(o?: Origin) {
+    if (this.selection === o) return
     this.selection = o
     this.draw()
   }
@@ -374,14 +458,14 @@ export class Engine {
     this.draw()
   }
   private queueDraw() {
-    if (this.frame) return
+    if (this.suspended || this.frame) return
     this.frame = requestAnimationFrame(() => {
       this.frame = 0
       this.draw()
     })
   }
   private draw() {
-    if (!this.initialized) return
+    if (this.suspended || !this.initialized) return
     const panel = this.panel,
       r = panel.getBoundingClientRect(),
       elements = document.createDocumentFragment()

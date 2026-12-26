@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Download, LoaderCircle, Sparkles } from "lucide-react"
 import { api, formatNames, imageUrl, modelLabel, type Config, type FileInfo } from "./api"
-import { Modal } from "./ui"
+import { appName, Modal } from "./ui"
 
 type Props = {
   doc: FileInfo
@@ -23,8 +23,8 @@ export function Rename({ doc, config, live, close, saved }: Props) {
     return (
       <Modal title="ファイル名を変更" close={close}>
         <p role="alert">
-          ファイル名を変更するには、Folio サーバーを再起動してから画面を再読み込みしてください。
-          VS Code では「タスクの実行」から「Folio: 起動・再起動」を選べます。
+          ファイル名を変更するには、サーバーを再起動してから画面を再読み込みしてください。
+          VS Code では「タスクの実行」から「{appName}: 起動・再起動」を選べます。
         </p>
       </Modal>
     )
@@ -140,7 +140,7 @@ export function Rename({ doc, config, live, close, saved }: Props) {
           <small role="status">
             {proposed && !changed
               ? "読み取った候補は現在のファイル名と同じです。"
-              : "Folio 内の名前を変更します。PC 上の原本はそのままです。"}
+              : "アプリ内の名前を変更します。PC 上の原本はそのままです。"}
           </small>
           {error && <p role="alert">{error}</p>}
         </div>

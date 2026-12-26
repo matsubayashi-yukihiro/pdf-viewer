@@ -52,6 +52,8 @@ try {
   })
   await page.emulateMedia({ media: "print" })
   await page.goto(url)
+  const markdown = process.argv[3] === "--markdown" ? await import("./markdown-math.mjs") : null
+  if (markdown) await markdown.typesetMarkdown(page)
   const css = `
       @font-face { font-family: "Latin Modern Math"; src: url(data:font/otf;base64,${latinModern}) format("opentype"); }
       @font-face { font-family: "STIX Two Math"; src: url(data:font/woff2;base64,${stix}) format("woff2"); }
@@ -132,6 +134,7 @@ try {
     }
     return true
   }, css)
+  if (valid && markdown) await page.evaluate(markdown.fitMarkdownMath)
   if (!valid) process.exitCode = 3
   else if (process.argv[3] === "--read") {
     // Preserve semantic markup, not raw attributes, scripts or embedded asset data.

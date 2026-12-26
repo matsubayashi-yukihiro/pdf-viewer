@@ -1,4 +1,4 @@
-"""One isolated Codex App Server turn per confirmed Folio question."""
+"""One isolated Codex App Server turn per confirmed viewer question."""
 
 import asyncio
 import json
@@ -8,6 +8,7 @@ import tempfile
 
 from fastapi import HTTPException
 
+from . import APP_NAME
 from .storage import encode
 
 DESTINATION = "Codex App Server → OpenAI"
@@ -15,9 +16,12 @@ DEFAULT_MODEL = "gpt-6.3-astra"
 DEFAULT_EFFORT = "medium"
 TIMEOUT = 600
 MISSING = "Codex CLI が見つかりません。PATH または FOLIO_CODEX_BIN を確認してください。"
-LOGIN = "Codex にログインできません。Folio を起動した端末で codex login を実行してください。"
+LOGIN = "Codex にログインできません。アプリを起動した端末で codex login を実行してください。"
 FAILED = "Codex App Server の応答を取得できませんでした。CLI のバージョンとログイン状態を確認してください。"
 TOOL_STATUS = {
+    "search_files": "文書名とフォルダを検索しています…",
+    "search_content": "本文の索引を検索しています…",
+    "run_python": "隔離環境で Python を実行しています…",
     "search_document": "文書内を検索しています…",
     "read_pages": "本文を読んでいます…",
     "read_section": "指定の節を読んでいます…",
@@ -96,7 +100,7 @@ class Session:
             await self.send(
                 {
                     "id": message["id"],
-                    "error": {"code": -32601, "message": "Unsupported by Folio"},
+                    "error": {"code": -32601, "message": f"Unsupported by {APP_NAME}"},
                 }
             )
 
@@ -165,7 +169,7 @@ class Session:
         await self.request(
             "initialize",
             {
-                "clientInfo": {"name": "folio", "title": "Folio", "version": "0.1.0"},
+                "clientInfo": {"name": APP_NAME, "title": APP_NAME, "version": "0.1.0"},
                 "capabilities": {"experimentalApi": True},
             },
         )
@@ -213,7 +217,7 @@ class Session:
             any(x["type"] == "image" for x in inputs) or (tools and tools.vision)
         ):
             raise HTTPException(422, "画像を送信するには画像対応のモデルを選んでください。")
-        # Folio owns the branch history. Never resume a Codex thread or expose a workspace.
+        # The viewer owns the branch history. Never resume a Codex thread or expose a workspace.
         started = await self.request(
             "thread/start",
             {
@@ -280,6 +284,12 @@ async def run(exe, action, args, timeout):
             "app-server",
             "--listen",
             "stdio://",
+            # The viewer reports completion on the document tab. Never launch the
+            # user's CLI notification command for a background reading turn.
+            "-c",
+            "notify=[]",
+            "-c",
+            "tui.notifications=false",
             cwd=folder,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,

@@ -16,6 +16,7 @@ from markdown_it import MarkdownIt
 from . import codex
 from . import storage as store
 from .batches import ranges
+from .calculations import AnalysisTools
 from .document_tools import DocumentTools, image_ref
 
 SYSTEM = """あなたは文書の読解を手伝うアシスタントです。既定では日本語で簡潔に答えてください。
@@ -30,7 +31,7 @@ SYSTEM = """あなたは文書の読解を手伝うアシスタントです。�
 ASCIIアートや罫線文字、空白で位置をそろえた図は使わないでください。
 最終回答では、仕組み・配置・流れ・数量関係を積極的に図や原文の画像で示してください。
 原図は今回の資料に「画像参照」がある場合だけ ![短い説明](画像参照の値) の形式で独立した行に置きます。値は正確に写し、該当部分の切り抜きを優先します。
-模式図やグラフは ```svg で始まるコードブロックに静的な <svg viewBox="0 0 360 200">…</svg> を1図ずつ書きます。高さは内容に合わせ、title、基本図形、線、矢印、text と表示属性を使います。CSS、スクリプト、外部参照、埋め込み画像は禁止です。
+計算結果のグラフは run_python が使える場合、Matplotlibで作図します。模式図は ```svg で始まるコードブロックに静的な <svg viewBox="0 0 360 200">…</svg> を1図ずつ書きます。高さは内容に合わせ、title、基本図形、線、矢印、text と表示属性を使います。CSS、スクリプト、外部参照、埋め込み画像は禁止です。
 幅360に対して文字は16以上を目安に、短いラベルと余白で重なりを避け、複雑な図は分けます。要点と出典は図の外にも書き、概念図と実測値を区別してください。図にしにくい場合は文章かMarkdownの表を使います。"""
 
 
@@ -89,7 +90,7 @@ def connection(options):
             "local": False,
         }
     if provider != "http":
-        raise ValueError("Invalid Folio provider")
+        raise ValueError("Invalid model provider")
     base = os.getenv("FOLIO_BASE_URL", options.get("base_url", "https://api.openai.com/v1")).rstrip(
         "/"
     )
@@ -162,6 +163,8 @@ def input_parts(plan):
     for s in plan["sources"]:
         pages = sorted({s["p"]} | {b["p"] for b in s["boxes"]})
         excerpt = {"ページ": pages, "種類": s["kind"], "抽出文字": s["text"]}
+        if "file" in s:
+            excerpt["文書"] = s["file"]
         if s.get("context"):
             excerpt["用途"] = "閲覧位置の補足（抜粋）" if s.get("partial") else "閲覧位置の補足"
         if s.get("supplement"):
@@ -171,7 +174,7 @@ def input_parts(plan):
             excerpt["画像参照"] = image_ref(s["p"], box)
         parts.append({"type": "text", "text": store.encode(excerpt)})
         if s["image"]:
-            data = store.render(plan["doc"], s["p"], box)
+            data = store.render(s.get("doc") or plan["doc"], s["p"], box)
             url = "data:image/png;base64," + base64.b64encode(data).decode()
             parts.append({"type": "image_url", "image_url": {"url": url}})
     for text in plan.get("summaries", []):
@@ -223,7 +226,8 @@ def complete(plan, emit=None):
         return mock(plan), plan["model"]
     tools = DocumentTools(plan) if plan.get("catalog") or plan.get("fileAccess") else None
     if len(plan["batches"]) == 1:
-        result = infer(plan, tools, emit)
+        analysis = AnalysisTools(plan, tools) if plan["provider"] == "codex" else tools
+        result = infer(plan, analysis, emit)
     else:
         result = integrate(plan, tools, emit)
     if tools:
@@ -250,9 +254,14 @@ def integrate(plan, tools, emit):
         summary, _ = infer({**plan, "sources": group, "stage": stage}, tools)
         summaries.append(f"p.{ranges(s['p'] for s in group)}\n{summary}")
         start = end
-    # Reduce large sets of notes in order. Fail explicitly if the model
-    # cannot shorten them, instead of silently dropping evidence.
     synthesis = {**plan, "sources": [], "catalog": None, "fileAccess": None, "viewer": None}
+    analysis = AnalysisTools(plan) if plan["provider"] == "codex" else None
+    return combine(synthesis, summaries, guide, emit, tools=analysis)
+
+
+def combine(synthesis, summaries, guide, emit, final=None, tools=None):
+    """Reduce notes in order, failing explicitly if the model cannot shorten them."""
+    budget = synthesis["budget"]
     if emit:
         emit("status", "分割して読んだ資料をまとめています…")
     for _ in range(12):
@@ -261,9 +270,11 @@ def integrate(plan, tools, emit):
                 {
                     **synthesis,
                     "summaries": summaries,
-                    "stage": "分割読解メモをすべて統合して今回の質問に回答してください。"
+                    "stage": final
+                    or "分割読解メモをすべて統合して今回の質問に回答してください。"
                     "メモにある原文の出典を引き継ぎ、メモにない情報を補わないでください。",
                 },
+                **({"tools": tools} if tools else {}),
                 emit=emit,
             )
         groups, group, size = [], [], 0
@@ -277,34 +288,42 @@ def integrate(plan, tools, emit):
             group.append(summary)
             size += weight
         groups.append(group)
-        reduced = [infer({**synthesis, "stage": guide, "summaries": g})[0] for g in groups]
+        reduced = []
+        for i, group in enumerate(groups, 1):
+            if emit:
+                emit("status", f"分割読解メモを統合しています（{i}/{len(groups)}）…")
+            reduced.append(infer({**synthesis, "stage": guide, "summaries": group})[0])
         if len(store.encode(reduced)) >= len(store.encode(summaries)):
             break
         summaries = reduced
     raise HTTPException(422, "出典を保ったまま入力上限内に統合できませんでした。")
 
 
-def check_finish(reason):
+def check_finish(reason, content, emit):
     # A closed transport (including [DONE]) does not guarantee a complete answer.
     if reason == "length":
+        # Some providers include the last tokens in the limit notification.
+        if emit and isinstance(content, str) and content:
+            emit("delta", content)
         raise HTTPException(502, "モデルの出力上限に達したため、途中の回答は保存しませんでした。")
     if reason in ("content_filter", "error", "tool_calls", "function_call"):
         raise ValueError()
 
 
-def response_text(result, native):
+def response_text(result, native, emit=None):
     if "error" in result or result.get("done") is False:
         raise ValueError()
     choice = result if native else result["choices"][0]
-    check_finish(choice.get("done_reason" if native else "finish_reason"))
-    return choice["message"]["content"]
+    content = choice.get("message", {}).get("content")
+    check_finish(choice.get("done_reason" if native else "finish_reason"), content, emit)
+    return content
 
 
 def stream_text(response, native, emit):
     """Read Ollama NDJSON or chat-completions SSE. Never accept an unfinished stream."""
     if response.headers.get("content-type", "").startswith("application/json"):
         # Some compatible endpoints ignore stream=true and send a single reply.
-        return response_text(json.loads(response.read()), native)
+        return response_text(json.loads(response.read()), native, emit)
 
     parts = []
     finished = False
@@ -315,7 +334,7 @@ def stream_text(response, native, emit):
             result = json.loads(line)
             if "error" in result:
                 raise ValueError()
-            check_finish(result.get("done_reason"))
+            reason = result.get("done_reason")
             content = result.get("message", {}).get("content")
             finished = result.get("done") is True
         else:
@@ -331,9 +350,10 @@ def stream_text(response, native, emit):
             if not result["choices"]:  # usage only
                 continue
             choice = result["choices"][0]
-            check_finish(choice.get("finish_reason"))
+            reason = choice.get("finish_reason")
             content = choice.get("delta", {}).get("content")
-            finished = choice.get("finish_reason") is not None
+            finished = reason is not None
+        check_finish(reason, content, emit)
         if content:
             if not isinstance(content, str):
                 raise ValueError()
@@ -513,6 +533,7 @@ def trace(plan, answer):
         "fileAccess": plan.get("fileAccess"),
         "viewer": plan.get("viewer"),
         "sourceReads": plan.get("sourceReads", []),
+        "calculations": plan.get("calculations", []),
         "target": target,
         "additional": plan.get("additional", []),
         "batches": len(plan["batches"]),

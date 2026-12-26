@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react"
 import {
   ChevronDown,
   FileText,
+  LibraryBig,
   LoaderCircle,
   Pencil,
   Pin,
@@ -12,7 +21,7 @@ import {
 } from "lucide-react"
 import { formatNames, type FileInfo, type Library } from "./api"
 import { moved, savedIds, TabStrip } from "./TabStrip"
-import { Icon, Modal } from "./ui"
+import { appName, Icon, Modal } from "./ui"
 
 const labels = {
   sending: "回答待ち",
@@ -21,12 +30,30 @@ const labels = {
   error: "エラー",
 }
 export type Activity = keyof typeof labels
+export type OpenDocument = (file: FileInfo, focus?: boolean) => void
+
+export function fileClicks(open: (focus: boolean) => void) {
+  return {
+    onClick: () => open(true),
+    onMouseDown: (e: MouseEvent) => {
+      // Windows starts autoscrolling on mouse-down, before auxclick fires.
+      if (e.button === 1) e.preventDefault()
+    },
+    onAuxClick: (e: MouseEvent) => {
+      if (e.button !== 1) return
+      e.preventDefault()
+      open(false)
+    },
+  }
+}
+
 type DocumentTab = FileInfo & { activity?: Activity }
 type Session = {
   // Keep mounted panels in creation order, even when their labels move.
   tabs: DocumentTab[]
   order: string[]
   active: string
+  readers: string[]
   pinned: number
   recent: { id: string; index: number }[]
 }
@@ -37,20 +64,27 @@ function restore(docs: Library["docs"]): Session {
   const byId = new Map(docs.map((doc) => [doc.id, doc]))
   const ids = savedIds("folio-tabs")
   const open = ids?.filter((id) => byId.has(id)) || []
-  if (!ids || (ids.length && !open.length)) {
-    const doc = (last && byId.get(last)) || docs[0]
-    if (doc) open.push(doc.id)
-  }
+  if (!ids && last && byId.has(last)) open.push(last)
   const pins = new Set(savedIds("folio-pinned"))
   const pinned = open.filter((id) => pins.has(id))
   const order = [...pinned, ...open.filter((id) => !pins.has(id))]
+  const active = last === "library" ? "" : last && order.includes(last) ? last : order[0] || ""
   return {
     tabs: order.map((id) => byId.get(id)!),
     order,
-    active: last && order.includes(last) ? last : order[0] || "",
+    active,
+    readers: active ? [active] : [],
     pinned: pinned.length,
     recent: [],
   }
+}
+
+// Only visited, still-open tabs may keep a PDF document and rendered pages.
+// Closing a tab can retain its draft without keeping the reader alive.
+function activate(session: Session, active: string) {
+  const readers = session.readers.filter((id) => id !== active && session.order.includes(id))
+  if (active) readers.unshift(active)
+  return { ...session, active, readers: readers.slice(0, 3) }
 }
 
 // Keep a bounded undo history in memory. Pending answers retain their own
@@ -63,7 +97,7 @@ function prune(session: Session) {
 
 export function useDocumentTabs(docs: Library["docs"]) {
   const [session, setSession] = useState(() => restore(docs))
-  const { tabs, order, active, pinned, recent } = session
+  const { tabs, order, active, pinned, recent, readers } = session
   // New tabs can precede the library refresh during a multi-file import.
   const names = useMemo(() => new Map(docs.map((d) => [d.id, d.name])), [docs])
   const byId = new Map(tabs.map((t) => [t.id, { ...t, name: names.get(t.id) ?? t.name }]))
@@ -75,27 +109,29 @@ export function useDocumentTabs(docs: Library["docs"]) {
     localStorage.setItem("folio-pinned", JSON.stringify(order.slice(0, pinned)))
   }, [order, pinned])
   useEffect(() => {
-    if (active) localStorage.setItem("folio-last", active)
-    else localStorage.removeItem("folio-last")
-    document.title = selected ? selected.name + " — Folio" : "Folio · 文書ビューア"
+    localStorage.setItem("folio-last", active || "library")
+    document.title = `${selected?.name ?? "文書管理"} — ${appName}`
   }, [active, selected?.name])
 
   function open({ id, name, format, extension, total }: FileInfo, focus = true) {
     setSession((s) => {
-      const active = focus || !s.active ? id : s.active
-      if (s.order.includes(id)) return active === s.active ? s : { ...s, active }
+      // The empty ID is the library tab, also when no documents are open yet.
+      const active = focus ? id : s.active
+      if (s.order.includes(id)) return active === s.active ? s : activate(s, active)
       const order = s.order.slice()
       const index = s.recent.find((t) => t.id === id)?.index ?? order.length
       order.splice(Math.max(s.pinned, index), 0, id)
-      return {
-        ...s,
-        order,
+      return activate(
+        {
+          ...s,
+          order,
+          recent: s.recent.filter((t) => t.id !== id),
+          tabs: s.tabs.some((t) => t.id === id)
+            ? s.tabs
+            : [...s.tabs, { id, name, format, extension, total }],
+        },
         active,
-        recent: s.recent.filter((t) => t.id !== id),
-        tabs: s.tabs.some((t) => t.id === id)
-          ? s.tabs
-          : [...s.tabs, { id, name, format, extension, total }],
-      }
+      )
     })
   }
   function close(id: string, mode: CloseMode = "one") {
@@ -111,12 +147,9 @@ export function useDocumentTabs(docs: Library["docs"]) {
       })
       if (!removed.length) return s
       const next = mode === "one" ? order[index] || order[index - 1] : id
-      return prune({
-        ...s,
-        order,
-        active: order.includes(s.active) ? s.active : next || "",
-        recent: [...removed, ...s.recent].slice(0, 10),
-      })
+      const active = !s.active || order.includes(s.active) ? s.active : next || ""
+      const recent = [...removed, ...s.recent].slice(0, 10)
+      return activate(prune({ ...s, order, recent }), active)
     })
   }
   function pin(id: string) {
@@ -138,7 +171,8 @@ export function useDocumentTabs(docs: Library["docs"]) {
       return prune({ ...s, tabs })
     })
   }, [])
-  return { tabs, visible, closed, active, open, close, activity, pin, move }
+  const manage = () => setSession((s) => ({ ...s, active: "" }))
+  return { tabs, visible, closed, active, readers, open, close, activity, pin, move, manage }
 }
 
 type Documents = ReturnType<typeof useDocumentTabs>
@@ -218,7 +252,11 @@ function TabPicker({ documents, dismiss }: { documents: Documents; dismiss: () =
           ))}
           {recent.length > 0 && <h4>最近閉じたタブ</h4>}
           {recent.map((t) => (
-            <button className="pick-tab" key={t.id} onClick={() => choose(t)}>
+            <button
+              className="pick-tab"
+              key={t.id}
+              {...fileClicks((focus) => (focus ? choose(t) : open(t, false)))}
+            >
               <RotateCcw />
               <span>{t.name}</span>
               <Status tab={t} />
@@ -327,8 +365,9 @@ function TabMenu({
 
 export function DocumentTabs({
   rename,
+  managing,
   ...documents
-}: Documents & { rename: (doc: FileInfo) => void }) {
+}: Documents & { rename: (doc: FileInfo) => void; managing?: Activity }) {
   const { visible, active, open, close, move } = documents
   const [picker, setPicker] = useState(false)
   const [menu, setMenu] = useState<MenuPosition>()
@@ -356,51 +395,87 @@ export function DocumentTabs({
   }
   return (
     <div className="document-tabs">
-      <TabStrip
-        id="documentTabs"
-        items={visible}
-        active={active}
-        select={open}
-        close={close}
-        rename={rename}
-        title={title}
-        move={move}
-        menu={(tab, x, y) => setMenu({ id: tab.id, x, y })}
-        actions={(tab, current) => (
-          <>
-            {current && <Icon name={Pencil} title="ファイル名を変更" action={() => rename(tab)} />}
-            {!tab.pinned && (
-              <button
-                className="close-document"
-                aria-label={tab.name + " を閉じる"}
-                title="文書タブを閉じる"
-                tabIndex={-1}
-                onClick={() => close(tab.id)}
-              >
-                <X />
-              </button>
+      <div className="document-navigation" role="tablist" aria-label="文書">
+        <button
+          id="libraryTab"
+          role="tab"
+          title="文書管理"
+          aria-controls="libraryPanel"
+          aria-selected={!active}
+          tabIndex={active ? -1 : 0}
+          onClick={documents.manage}
+          onKeyDown={(e) => {
+            if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return
+            const tab =
+              e.key === "ArrowRight"
+                ? visible[0]
+                : e.key === "ArrowLeft" || e.key === "End"
+                  ? visible.at(-1)
+                  : undefined
+            if (tab) {
+              e.preventDefault()
+              document.getElementById("doc-" + tab.id)?.focus()
+              open(tab)
+            }
+          }}
+        >
+          {managing === "sending" ? <LoaderCircle className="sending" /> : <LibraryBig />}
+          文書管理
+          {managing && managing !== "sending" && (
+            <span className={"tab-status " + managing}>{labels[managing]}</span>
+          )}
+        </button>
+        {visible.length > 0 && (
+          <TabStrip
+            id="documentTabs"
+            items={visible}
+            active={active}
+            select={open}
+            home={documents.manage}
+            close={close}
+            rename={rename}
+            title={title}
+            move={move}
+            menu={(tab, x, y) => setMenu({ id: tab.id, x, y })}
+            actions={(tab, current) => (
+              <>
+                {current && (
+                  <Icon name={Pencil} title="ファイル名を変更" action={() => rename(tab)} />
+                )}
+                {!tab.pinned && (
+                  <button
+                    className="close-document"
+                    aria-label={tab.name + " を閉じる"}
+                    title="文書タブを閉じる"
+                    tabIndex={-1}
+                    onClick={() => close(tab.id)}
+                  >
+                    <X />
+                  </button>
+                )}
+              </>
             )}
-          </>
+          >
+            {(tab, current) => (
+              <>
+                {tab.activity === "sending" ? (
+                  <LoaderCircle className="sending" aria-label={labels.sending} />
+                ) : tab.pinned ? (
+                  <Pin className="pinned-tab" aria-label="固定済み" />
+                ) : (
+                  <FileText />
+                )}
+                <span className="ellipsis">{tab.name}</span>
+                {tab.activity && tab.activity !== "sending" ? (
+                  <Status tab={tab} />
+                ) : (
+                  current && <span className="badge">{formatNames[tab.format]}</span>
+                )}
+              </>
+            )}
+          </TabStrip>
         )}
-      >
-        {(tab, current) => (
-          <>
-            {tab.activity === "sending" ? (
-              <LoaderCircle className="sending" aria-label={labels.sending} />
-            ) : tab.pinned ? (
-              <Pin className="pinned-tab" aria-label="固定済み" />
-            ) : (
-              <FileText />
-            )}
-            <span className="ellipsis">{tab.name}</span>
-            {tab.activity && tab.activity !== "sending" ? (
-              <Status tab={tab} />
-            ) : (
-              current && <span className="badge">{formatNames[tab.format]}</span>
-            )}
-          </>
-        )}
-      </TabStrip>
+      </div>
       <button
         className="tab-count"
         title="文書タブの一覧・検索（Ctrl / ⌘ + K）"

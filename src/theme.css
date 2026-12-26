@@ -1,0 +1,295 @@
+/* The picker previews use the same palettes as the application. */
+:root,
+[data-accent="orange"] {
+  --accent-light: #eb582f;
+  --accent-dark: #ff986f;
+}
+[data-accent="blue"] {
+  --accent-light: #3473df;
+  --accent-dark: #86b3ff;
+}
+[data-accent="teal"] {
+  --accent-light: #008674;
+  --accent-dark: #54d5bf;
+}
+[data-accent="violet"] {
+  --accent-light: #8760d8;
+  --accent-dark: #bc9fff;
+}
+[data-accent="rose"] {
+  --accent-light: #d84b7b;
+  --accent-dark: #ff92bc;
+}
+:root,
+.theme-sample {
+  color-scheme: light;
+  --ink: #202126;
+  --secondary: #42464e;
+  --sub: #636770;
+  --muted: #727780;
+  --surface: #fff;
+  --panel: #f9fafb;
+  --hover: #f3f4f5;
+  --desk: #eff0f2;
+  --line: #e4e5e8;
+  --border: #cdd0d6;
+  --scroll: #8b909a;
+  --success: #14724e;
+  --error: #a12d18;
+  --backdrop: #1a1c2352;
+  --shadow: 0 5px 22px #161c2b14, 0 1px 4px #161c2b0b;
+  --primary: var(--accent-light);
+  --fill: color-mix(in srgb, var(--primary) 86%, black);
+  --on-fill: white;
+  --accent: color-mix(in srgb, var(--primary) 74%, black);
+  --tint: color-mix(in srgb, var(--primary) 9%, var(--surface));
+}
+[data-theme="sepia"] {
+  --ink: #3b3025;
+  --secondary: #594735;
+  --sub: #70604c;
+  --muted: #7d6c54;
+  --surface: #fff8e9;
+  --panel: #faf1de;
+  --hover: #f3e8d1;
+  --desk: #e8dcc3;
+  --line: #e5d8be;
+  --border: #cdbd9f;
+  --scroll: #ad9978;
+  --backdrop: #39240947;
+  --shadow: 0 5px 22px #4e360e1a, 0 1px 4px #4e360e0d;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #eff1f5;
+  --secondary: #d3d7df;
+  --sub: #b5bbc6;
+  --muted: #a0a8b5;
+  --surface: #202329;
+  --panel: #262a31;
+  --hover: #30353e;
+  --desk: #131519;
+  --line: #383d47;
+  --border: #505865;
+  --scroll: #737d8e;
+  --success: #70d7ac;
+  --error: #ffaaa3;
+  --backdrop: #05070b80;
+  --shadow: 0 5px 22px #0005, 0 1px 4px #0003;
+  --primary: var(--accent-dark);
+  --fill: var(--primary);
+  --on-fill: #16181d;
+  --accent: color-mix(in srgb, var(--primary) 82%, white);
+  --tint: color-mix(in srgb, var(--primary) 15%, var(--surface));
+}
+:root {
+  --mark: var(--accent-light);
+  --highlight: color-mix(in srgb, var(--primary) 30%, var(--surface));
+  --accent-border: color-mix(in srgb, var(--primary) 55%, var(--surface));
+  --error-bg: color-mix(in srgb, var(--error) 9%, var(--surface));
+  background: var(--surface);
+}
+
+/* Only change the rendered pages and thumbnails. Keep text, selection,
+   annotation controls, chat figures and outgoing image previews independent. */
+:root[data-theme-pages][data-theme="dark"] {
+  --page-filter: invert(90%) hue-rotate(180deg);
+  --page-paper: #1a1a1a;
+  --mark: var(--accent-dark);
+  --mark-blend: screen;
+}
+:root[data-theme-pages][data-theme="sepia"] {
+  --page-filter: brightness(92%) sepia(27%);
+  --page-paper: #fff4de;
+}
+#viewer .canvasWrapper,
+.thumb img {
+  filter: var(--page-filter, none);
+}
+
+.welcome-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.welcome-head #theme {
+  padding: 6px 8px;
+  font-size: 13px;
+  color: var(--sub);
+}
+dialog:has(.theme-picker)::backdrop {
+  background: transparent;
+}
+dialog:has(.theme-picker) {
+  box-shadow: 0 0 0 1px var(--line), 0 12px 55px #0003;
+}
+.theme-picker {
+  display: grid;
+  gap: 24px;
+}
+.theme-picker fieldset,
+.theme-picker legend {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+.theme-picker legend {
+  margin-bottom: 12px;
+  font-weight: 600;
+}
+.theme-modes,
+.theme-accents {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.theme-accents {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  font-size: 12px;
+  gap: 4px;
+}
+.theme-picker label {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.theme-picker input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  z-index: 1;
+  cursor: pointer;
+}
+.theme-picker label:has(:checked) {
+  color: var(--ink);
+  font-weight: 600;
+}
+.theme-preview,
+.theme-accents span {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  position: relative;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+.theme-preview {
+  width: 100%;
+  height: 57px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.theme-sample {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to right, var(--panel) 20%, var(--desk) 20%);
+}
+.theme-sample + .theme-sample {
+  clip-path: polygon(70% 0, 100% 0, 100% 100%, 30% 100%);
+}
+.theme-sample::before {
+  content: "";
+  display: block;
+  height: 11px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.theme-sample::after {
+  content: "";
+  position: absolute;
+  inset: 4px auto auto 6px;
+  width: 19%;
+  height: 4px;
+  background: var(--primary);
+  border-radius: 2px;
+}
+.theme-sample span {
+  position: absolute;
+  inset: 18px 14% 0 34%;
+  padding: 8px 6px;
+  border-radius: 3px 3px 0 0;
+  box-shadow: 0 0 0 1px var(--line);
+  background: var(--surface);
+}
+.theme-sample span::before {
+  content: "";
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ink);
+  box-shadow: 0 7px var(--border), 0 14px var(--border);
+}
+.theme-picker .lucide {
+  visibility: hidden;
+  color: var(--on-fill);
+  stroke-width: 3;
+}
+.theme-preview .lucide {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  padding: 2px;
+  background: var(--fill);
+  border-radius: 50%;
+}
+.theme-accents span {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent-light);
+}
+:root[data-theme="dark"] .theme-accents span {
+  background: var(--accent-dark);
+}
+.theme-picker label:hover input:not(:checked) + span {
+  outline-color: var(--border);
+}
+.theme-picker input:checked + span {
+  outline-color: var(--primary);
+}
+.theme-picker input:checked + span .lucide {
+  visibility: visible;
+}
+.theme-picker input[type="radio"]:focus-visible + span {
+  outline: 2px dashed var(--ink);
+}
+.theme-pages {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.theme-pages label {
+  flex-direction: row;
+  font-weight: 600;
+}
+.theme-pages input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.theme-pages small {
+  display: block;
+  margin: 5px 0 0 24px;
+  font-size: 12px;
+}
+@media (max-width: 440px) {
+  dialog:has(.theme-picker) {
+    padding-inline: 16px;
+  }
+  .theme-modes {
+    gap: 8px;
+    font-size: 12px;
+  }
+  .theme-accents {
+    font-size: 11px;
+    gap: 0;
+  }
+}

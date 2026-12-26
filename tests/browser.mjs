@@ -1,7 +1,7 @@
 import { launchChromium } from "../scripts/chromium.mjs"
 import { strict as assert } from "node:assert"
 import { execFileSync, spawn } from "node:child_process"
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createServer } from "node:net"
@@ -23,11 +23,26 @@ const port = socket.address().port
 socket.close()
 const url = "http://127.0.0.1:" + port
 const requests = []
+const libraryRequests = []
+const mathExcerpt = "先ほど導出した $ P $ と $\\rho_b$ の関係は\n\n$$\n\\rho_b = -\\nabla\\cdot P\n$$"
 let pauseNextAnswer
 const simulated = createHttpServer(async (req, res) => {
   let text = ""
   for await (const part of req) text += part.toString()
-  requests.push(JSON.parse(text))
+  const request = JSON.parse(text)
+  const system = request.messages[0].content
+  const library = system.startsWith("llm-doc-viewer の文書管理")
+  if (library) libraryRequests.push(request)
+  else requests.push(request)
+  if (library && !pauseNextAnswer) {
+    const content = system.includes("英単語") ? "organize" :
+      system.includes("groups") ?
+      JSON.stringify({groups:[{path:"解析",files:Array.from({length:10},(_,i)=>i+1)}]}) :
+      system.includes("教科書") ? "# Mechanics\n\nWorked example" : "51件を比較しました。\n\n" + mathExcerpt
+    res.writeHead(200, { "Content-Type": "application/json" })
+    res.end(JSON.stringify({choices:[{message:{content}}]}))
+    return
+  }
   if (pauseNextAnswer) {
     const paused = pauseNextAnswer
     pauseNextAnswer = undefined
@@ -91,14 +106,14 @@ await once(simulated, "listening")
 const endpoint = "http://127.0.0.1:" + simulated.address().port + "/v1"
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 let server
-async function serve(codex = false) {
+async function serve(codex = false, manager = false) {
   server = spawn(
     python,
     ["-m", "uvicorn", "folio.app:app", "--port", String(port), "--log-level", "warning"],
     {
       env: {
         ...process.env,
-        FOLIO_HOME: join(folder, codex ? "codex-data" : "data"),
+        FOLIO_HOME: join(folder, manager ? "library-data" : codex ? "codex-data" : "data"),
         FOLIO_PROVIDER: codex ? "codex" : "http",
         FOLIO_CODEX_BIN: codexStub,
         STUB_LOG: codexLog,
@@ -160,6 +175,15 @@ async function goto(n) {
   await rendered(n)
   await p.waitForFunction((n) => document.querySelector("#page").value === String(n), n)
 }
+const chatOrigin = 'select[aria-label="会話の起点"]'
+async function newPageChat(n) {
+  await click("#newChat")
+  await wait("#question:focus")
+  assert.equal(await count("dialog, .answer, .reading-target, .chat-error"), 0)
+  assert.equal(await p.inputValue("#question"), "")
+  assert.equal(await p.innerText(chatOrigin + " option:checked"), "このページ（p." + n + "）")
+  assert.equal(await p.inputValue("#scope"), "search")
+}
 async function drag(x, y, u, v) {
   await p.mouse.move(x, y)
   await p.mouse.down()
@@ -210,8 +234,137 @@ const tab = async (n) => {
   await p.locator("#branchTabs [role=tab]").nth(n).click()
   await sleep(130)
 }
+async function quoteInChat(selector, phrase, field = "#question") {
+  const node = select(selector)
+  await node.scrollIntoViewIfNeeded()
+  const { x, y } = await node.evaluate((el, phrase) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    while (walker.nextNode()) {
+      const text = walker.currentNode
+      const index = text.data.indexOf(phrase)
+      if (index === -1) continue
+      range.setStart(text, index)
+      range.setEnd(text, index + phrase.length)
+      window.getSelection().removeAllRanges()
+      window.getSelection().addRange(range)
+      const rect = range.getClientRects()[0]
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    }
+    throw Error("Missing quote: " + phrase)
+  }, phrase)
+  return branchAt(x, y, field, phrase)
+}
+async function branchAt(x, y, field, phrase) {
+  const tabs = "#branchTabs [role=tab]"
+  const start = await count(tabs)
+  await p.mouse.click(x, y, { button: "right" })
+  await p.locator(tabs).nth(start).waitFor()
+  await wait(field + ":focus")
+  const quote = phrase + "\n\n"
+  assert.equal(await p.inputValue(field), quote)
+  assert.deepEqual(await select(field).evaluate((el) => [el.selectionStart, el.selectionEnd]),
+    [quote.length, quote.length])
+  assert.equal(await count("dialog,.pending-answer"), 0)
+  return quote
+}
+async function checkMathQuote(body, field, expected, includeProse) {
+  const glyph = body.locator(".katex-html .mord.mathnormal").first()
+  const target = includeProse ? body.locator(".katex-display .katex-html .mrel").first() : glyph
+  await target.scrollIntoViewIfNeeded()
+  const { x, y } = await target.evaluate((el, includeProse) => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    if (includeProse) range.setStart(el.closest(".body").querySelectorAll("p")[1].firstChild, 0)
+    const selection = getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+    document.addEventListener("copy", (event) => {
+      window.texCopy = event.clipboardData.getData("text/plain")
+      event.preventDefault()
+    }, { once: true })
+    const rect = el.getBoundingClientRect()
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  }, includeProse)
+  await p.keyboard.press("Control+c")
+  assert.equal(await p.evaluate(() => window.texCopy), expected)
+  await branchAt(x, y, field, expected)
+  await click('.branch-bar [title="取り消す"]')
+  await p.locator("#branchTabs .unsent").waitFor({ state: "detached" })
+}
 const position = async () => p.evaluate(() => document.getElementById("viewer").scrollTop)
 const pause = () => sleep(410)
+const themeChoice = (name) => p.getByRole("radio", { name, exact: true })
+const themedPages = () => p.getByRole("checkbox", { name: "文書ページにもテーマを適用" })
+const style = (selector, key) => select(selector).evaluate((el, prop) => getComputedStyle(el)[prop], key)
+async function checkWelcomeTheme() {
+  const viewport = p.viewportSize()
+  await p.setViewportSize({ width: 320, height: 650 })
+  await p.emulateMedia({ colorScheme: "dark" })
+  await click("#settings")
+  await click("#theme")
+  assert(await select("dialog").evaluate((el) => el.scrollWidth <= el.clientWidth))
+  assert(await themeChoice("ライト").isChecked())
+  assert(await themeChoice("オレンジ").isChecked())
+  assert(!(await themedPages().isChecked()))
+  const light = await style(".catalog", "backgroundColor")
+  await themeChoice("システム").check()
+  const dark = await style(".catalog", "backgroundColor")
+  assert.notEqual(dark, light)
+  assert.equal(await style("dialog", "backgroundColor"), dark)
+  await p.emulateMedia({ colorScheme: "light" })
+  await p.waitForFunction(() => getComputedStyle(document.documentElement).colorScheme === "light")
+  assert.equal(await style(".catalog", "backgroundColor"), light)
+  await themeChoice("ダーク").check()
+  const orange = await style(".catalog-actions .primary", "backgroundColor")
+  await themeChoice("ブルー").check()
+  const blue = await style(".catalog-actions .primary", "backgroundColor")
+  assert.notEqual(orange, blue)
+  // Keep the pointer off the file button when the picker disappears on reload.
+  await p.mouse.move(0, 0)
+  await shot("theme-small")
+  await p.reload()
+  await wait(".catalog")
+  assert.equal(await style(".catalog", "backgroundColor"), dark)
+  assert.equal(await style(".catalog-actions .primary", "backgroundColor"), blue)
+  await p.setViewportSize(viewport)
+}
+async function checkReaderTheme() {
+  const scroll = await position()
+  const page = pdfPage(3) + " .canvasWrapper"
+  const canvas = await select(page + " canvas").elementHandle()
+  await p.fill("#question", "配色を変えても残す下書き")
+  await click("#settings")
+  await click("#theme")
+  assert(await themeChoice("ダーク").isChecked())
+  assert(await themeChoice("ブルー").isChecked())
+  assert.equal(await style(".chat", "backgroundColor"), await style("dialog", "backgroundColor"))
+  assert.equal(await style(page, "filter"), "none")
+  await themedPages().check()
+  assert.match(await style(page, "filter"), /invert/)
+  assert.match(await style(".thumb img", "filter"), /invert/)
+  assert.equal(await style(".crop-wrap img", "filter"), "none")
+  await p.keyboard.press("Escape")
+  await wait("#settings:focus")
+  await shot("theme-dark")
+  await click("#settings")
+  await click("#theme")
+  await themeChoice("ダーク").press("ArrowRight")
+  assert(await themeChoice("セピア").isChecked())
+  assert.match(await style(page, "filter"), /sepia/)
+  await themeChoice("ティール").check()
+  await shot("theme-picker")
+  await themedPages().uncheck()
+  assert.equal(await style(page, "filter"), "none")
+  await themeChoice("ライト").check()
+  await themeChoice("オレンジ").check()
+  await p.keyboard.press("Escape")
+  assert(await canvas.evaluate((el) => el.isConnected))
+  assert.equal(await position(), scroll)
+  assert.equal(await p.inputValue("#question"), "配色を変えても残す下書き")
+  await p.fill("#question", "")
+  console.log("themes: welcome, system changes, persistence, page colors and reading state")
+}
 async function checkScrollbar() {
   const splitter = await select("#splitter").boundingBox()
   const y = splitter.y + splitter.height / 2
@@ -230,27 +383,20 @@ async function checkScrollbar() {
   assert.equal((await select("#splitter").boundingBox()).x, splitter.x)
 }
 async function checkAnchor(n, box) {
-  await wait(".hit.rect.active")
-  const page = await select(pdfPage(n)).boundingBox()
-  const mark = await select(".hit.rect.active").boundingBox()
-  const ratios = [
-    (mark.x - page.x) / page.width,
-    (mark.y - page.y) / page.height,
-    mark.width / page.width,
-    mark.height / page.height,
-  ]
+  const [ratios] = await anchorBounds(n, ".hit.rect.active")
   ratios.forEach((v, i) => assert.ok(Math.abs(v - box[i]) < 0.012, "drift: " + ratios + " vs " + box))
 }
-async function textAnchors(n) {
-  // A jump can scroll between Playwright calls. Measure page and marks in the same frame.
-  await wait(".hit.active:not(.rect)")
-  return select(pdfPage(n)).evaluate((page) => {
+const textAnchors = (n) => anchorBounds(n, ".hit.active:not(.rect)")
+async function anchorBounds(n, selector) {
+  // Scrolling or resizing replaces the marks. Measure them and the page in the same frame.
+  await wait(selector)
+  return select(pdfPage(n)).evaluate((page, query) => {
     const p = page.getBoundingClientRect()
-    return Array.from(document.querySelectorAll(".hit.active:not(.rect)"), (el) => {
+    return Array.from(document.querySelectorAll(query), (el) => {
       const b = el.getBoundingClientRect()
       return [(b.x - p.x) / p.width, (b.y - p.y) / p.height, b.width / p.width, b.height / p.height]
     })
-  })
+  }, selector)
 }
 async function checkMarkup() {
   await click("#open")
@@ -265,6 +411,9 @@ async function checkMarkup() {
     buffer: Buffer.from(
       "# 実験ノート\n\n測定値を整理し、次の試験条件を決めます。\n\n**Calibration**\n\n" +
         "| 試料 | 速度 |\n| --- | ---: |\n| A | 42 |\n| B | 38 |\n\n" +
+        "| 荷重の経路 | ちょうど触れる頂点高さ | 圧縮が生じる側 |\n| --- | --- | --- |\n" +
+        "| 粒なしで直接触れる | $z=g$ | $x>0$ |\n| 頂点とウェハの間に一粒ある | $z=g-H$ | $x>-H$ |\n\n" +
+        "$$\np(g) = \\int_0^\\infty \\rho(z) P(z-g)\\,dz\n$$\n\n" +
         "## 計算\n\n~~~python\ndifference = 42 - 38\n~~~\n\n> 速度の単位は mm/s です。",
     ),
   })
@@ -272,8 +421,12 @@ async function checkMarkup() {
   await rendered(1)
   assert.equal(await p.innerText(".docname .badge"), "Markdown")
   const md = await docId()
-  const word = select('.textLayer span:has-text("Calibration")')
+  const word = select('.textLayer span:not(.markedContent):has-text("Calibration")')
   await word.waitFor()
+  const note = (await select(pdfPage(1) + " .textLayer").textContent()).replace(/\s/g, "")
+  assert(!note.includes("$") && !note.includes("\\int"))
+  assert(note.includes("z=g−H") && note.includes("x>−H"))
+  await shot("markdown-math")
   const b = await word.boundingBox()
   await drag(b.x + 1, b.y + b.height / 2, b.x + b.width - 1, b.y + b.height / 2)
   await click("#selectBar .primary")
@@ -334,15 +487,30 @@ async function checkMarkup() {
   await wait(".pin")
   console.log("Markdown and HTML: picker, drop, selection, chat, link, search, crop and resume")
 }
+async function startDelayedAnswer(button = "#send") {
+  const paused = new Promise((resolve) => {
+    pauseNextAnswer = resolve
+  })
+  await click(button)
+  const resume = await Promise.race([paused, sleep(6500)])
+  assert(resume, "question did not reach the simulated model")
+  return resume
+}
+// Chromium may keep the transport open. Check the server acknowledged the
+// cancellation before allowing the simulated model to return a late answer.
+async function waitForAnswerAbort() {
+  const response = await p.waitForResponse("**/streams/*/cancel")
+  assert.deepEqual(await response.json(), { cancelled: true })
+}
 async function checkDocumentTabs() {
   const tabs = "#documentTabs [role=tab]"
   const slides = tabs + ':has-text("slides.pdf")'
   const rotated = tabs + ':has-text("rotated.pdf")'
   while ((await count(tabs)) > 1) await click(".document-tab:not(:has(.docname)) .close-document")
   await click(".close-document")
-  await wait(".welcome")
+  await wait(".catalog")
   await p.reload()
-  await wait(".welcome")
+  await wait(".catalog")
   await p
     .locator('input[type="file"]')
     .setInputFiles(["slides.pdf", "rotated.pdf", "slides.pdf"].map((name) => join(folder, name)))
@@ -352,13 +520,15 @@ async function checkDocumentTabs() {
   assert.equal(await select(slides).getAttribute("aria-selected"), "true")
   const first = await docId()
   await click("#bigger")
+  await click("#close")
+  await newPageChat(1)
+  await p.fill("#question", "スライドの下書き")
   await goto(2)
+  assert.equal(await p.innerText(chatOrigin + " option:checked"), "このページ（p.2）")
+  assert.equal(await p.inputValue("#question"), "スライドの下書き")
   const top = await position()
   const zoom = await p.innerText("#zoom option:checked")
-  await click("#newChat")
-  await byText("このページ（p.2）")
   await p.selectOption("#scope", "page")
-  await p.fill("#question", "スライドの下書き")
   await click(rotated)
   await rendered(1)
   assert.equal(await p.inputValue("#question"), "")
@@ -389,15 +559,6 @@ async function checkDocumentTabs() {
 
   // Block only the first model call. The second document must remain usable
   // even while the real /ask handler for the first is waiting for a reply.
-  async function startDelayedAnswer() {
-    const paused = new Promise((resolve) => {
-      pauseNextAnswer = resolve
-    })
-    await click("#send")
-    const resume = await Promise.race([paused, sleep(6500)])
-    assert(resume, "question did not reach the simulated model")
-    return resume
-  }
   const originalThreads = (await data()).threads
   const started = await startDelayedAnswer()
   await wait(slides + " .sending")
@@ -417,7 +578,8 @@ async function checkDocumentTabs() {
   await wait(".waiting")
   assert.equal(await p.innerText(".pending-answer .user-message"), "スライドの下書き")
   assert.equal(await p.innerText(".pending-answer .body"), "最初の段落です。")
-  assert(await p.isDisabled("#send"))
+  assert(await p.isDisabled("#question"))
+  await wait("#stop:enabled")
   await click(".document-tab:has(.docname) .close-document")
   await wait("#msg-" + another.answer)
   await click("#open")
@@ -467,6 +629,14 @@ async function checkDocumentTabs() {
   assert.equal(await feed.evaluate((el) => el.scrollTop), 50)
   await tab(1)
   assert.equal(await count(".pending-answer"), 0)
+  await wait("#branchTabs .sending")
+  await quoteInChat(".answer .body", "最初の段落")
+  await p.keyboard.insertText("読み返す点は？")
+  assert.equal(await p.inputValue("#question"), "最初の段落\n\n読み返す点は？")
+  assert(await p.isDisabled("#send"))
+  await click("#cancel")
+  await wait('#branchTabs [aria-selected="true"]:has-text("メイン")')
+  assert.equal(await count("#branchTabs [role=tab]"), 2)
   await click(rotated)
   branchAnswer.finish()
   await wait(slides + " .answered")
@@ -483,15 +653,34 @@ async function checkDocumentTabs() {
   assert.equal(await count(".answer"), 2)
 
   const beforeFailure = (await data()).threads
+  await p.fill("#question", "手動で止める")
+  const stopped = await startDelayedAnswer()
+  await wait(".pending-answer .body")
+  const aborted = waitForAnswerAbort()
+  await click("#stop")
+  await wait(".interrupted-answer .body")
+  await aborted
+  stopped.finish()
+  assert.equal(await p.innerText(".interrupted-answer .body"), "最初の段落です。")
+  assert.equal(await p.inputValue("#question"), "手動で止める")
+  await wait("#send:enabled")
+  await click('[title="途中の回答を閉じる"]')
+  assert.equal(await count(".interrupted-answer"), 0)
   await p.fill("#question", "中断しても残す質問")
   const interrupted = await startDelayedAnswer()
   await wait(".pending-answer .body")
+  interrupted.append("最後の**断片**")
   interrupted.interrupt()
   await wait(".chat-error")
   assert.equal(await count(".pending-answer"), 0)
+  assert.equal(await p.innerText(".interrupted-answer .body"), "最初の段落です。最後の断片")
+  assert.equal(await count(".interrupted-answer .fork, .interrupted-answer .audit, .waiting"), 0)
+  await wait('.interrupted-label:has-text("中断")')
   assert.equal(await p.inputValue("#question"), "中断しても残す質問")
   assert.deepEqual((await data()).threads, beforeFailure)
   await click('.chat-error .icon')
+  await wait(".interrupted-answer strong")
+  await shot("interrupted")
   console.log("streaming: incremental text, scrolling, tab isolation, interrupted answer and retry draft")
 
   // A slow preview belongs to the branch that requested it. Reviewing it
@@ -503,12 +692,14 @@ async function checkDocumentTabs() {
   const preview = await Promise.race([delayed, sleep(6500)])
   assert(preview, "branch preview request was not sent")
   await tab(1)
+  assert.equal(await count(".interrupted-answer"), 0)
   await p.fill("#question", "メインの下書き")
   await preview.continue()
   await wait("#send:enabled")
   assert.equal(await count("dialog"), 0)
   assert.equal(await p.inputValue("#question"), "メインの下書き")
   await tab(0)
+  assert.equal(await p.innerText(".interrupted-answer .body"), "最初の段落です。最後の断片")
   await wait("dialog #confirm")
   assert.match(await p.innerText(".plan"), /中断しても残す質問/)
   await byText("戻る")
@@ -637,7 +828,7 @@ async function checkTabManagement() {
   await menu("slides.pdf", "ほかのタブを閉じる")
   await p.fill("#question", "最後の下書き")
   await click(".close-document")
-  await wait(".welcome")
+  await wait(".catalog")
   await click(".reopen-tab")
   await wait("#question")
   assert.equal(await p.inputValue("#question"), "最後の下書き")
@@ -681,7 +872,7 @@ async function checkRename() {
   assert.equal(file.suggestedFilename(), stem + ".pdf")
   assert.deepEqual(readFileSync(await file.path()), readFileSync("assets/manual.pdf"))
   await wait('.docname:has-text("' + stem + '.pdf")')
-  assert.equal(await p.title(), stem + ".pdf — Folio")
+  assert.equal(await p.title(), stem + ".pdf — llm-doc-viewer")
   assert.equal(await p.inputValue("#question"), "下書きはそのまま")
   assert.deepEqual((await data()).threads, before.threads)
   await p.reload()
@@ -703,7 +894,7 @@ async function checkRename() {
   await wait('.library-file:has-text("説明書 2025.pdf")')
   await p.keyboard.press("Escape")
   await wait('.docname:has-text("説明書 2025.pdf")')
-  assert.equal(await p.title(), "説明書 2025.pdf — Folio")
+  assert.equal(await p.title(), "説明書 2025.pdf — llm-doc-viewer")
   // A running server can serve newly built JS while retaining its old routes.
   await p.route("**/api/library", async (route) => {
     const response = await route.fetch()
@@ -713,15 +904,436 @@ async function checkRename() {
   }, { times: 1 })
   await p.reload()
   await click(open)
-  await wait('dialog [role=alert]:has-text("Folio: 起動・再起動")')
+  await wait('dialog [role=alert]:has-text("llm-doc-viewer: 起動・再起動")')
   assert.equal(await count("#filename"), 0)
   console.log("rename: suggestion, cancel, edit, download, draft, history, reload and library")
 }
+async function checkLibrary() {
+  await wait(".catalog-empty")
+  assert.equal(await p.title(), "文書管理 — llm-doc-viewer")
+  assert.equal(await count("header.top > .document-tabs:first-child #libraryTab"), 1)
+  assert.equal(await count(".top-actions > button"), 4)
+  assert.equal(await count("#theme, #help, .close-document"), 0)
+  await wait('#libraryTab[aria-selected="true"]')
+  await click("#settings")
+  await click("#help")
+  await wait('dialog:has-text("llm-doc-viewer の使い方")')
+  await p.keyboard.press("Escape")
+  await click("#settings")
+  await p.locator('dialog input[type="radio"]').nth(1).click()
+  await byText("完了")
+  await shot("manager-empty")
+  const create = async (name) => {
+    await p.getByRole("button", {name:"新規フォルダ",exact:true}).click()
+    await p.fill('[aria-label="フォルダ名"]', name)
+    await byText("作成")
+    await wait('.catalog-heading h2:has-text("' + name + '")')
+  }
+  await create("文献")
+  await create("理論")
+  const fixture = join(folder, "収集資料")
+  mkdirSync(join(fixture,"付録"),{recursive:true})
+  writeFileSync(join(fixture, "付録", "追加.md"), "# 付録内容")
+  writeFileSync(join(fixture, "ignored.txt"), "private")
+  const chooseDirectory = p.waitForEvent("filechooser")
+  await byText("フォルダを取り込む")
+  await (await chooseDirectory).setFiles(fixture)
+  await wait('.catalog-file:has-text("文献/理論/収集資料/付録")')
+  const chooser = p.waitForEvent("filechooser")
+  await byText("ファイルを追加")
+  await (await chooser).setFiles(Array.from({length:52},(_,i)=>({
+    name: "試験資料" + String(i).padStart(2, "0") + ".md",
+    mimeType:"text/markdown",
+    buffer:Buffer.from("# Test "+i+"\n\nEvidence"+String(i).padStart(2, "0"))
+  })))
+  await wait(".catalog-pages")
+  assert.equal(await count(".catalog-file"), 50)
+  assert.equal(await count("#documentTabs [role=tab]"), 0)
+  await p.fill(".catalog-search input", "試験資料")
+  await wait('.catalog-pages:has-text("52 件")')
+  await p.selectOption('[aria-label="並び順"]', "name")
+  await wait('.catalog-file:has-text("試験資料00")')
+  // Changing the catalog in another window must not silently extend "select all"
+  // to a new match when the user pages through the selection.
+  const extra = await fetch(url + "/api/library/files?q=追加").then((r) => r.json())
+  const changeProject = async (project) => {
+    const response = await fetch(url + "/api/docs/" + extra.docs[0].id + "/project", {
+      method: "PUT", headers: { "X-Folio": "1", "Content-Type": "application/json" },
+      body: JSON.stringify({ project }),
+    })
+    assert(response.ok)
+  }
+  await click(".catalog-selection input")
+  await byText("全52件を選択")
+  await p.fill("#libraryQuestion", "対象を確認")
+  await changeProject("試験資料")
+  await byText("次へ")
+  await wait('.catalog-file:has-text("追加.md")')
+  assert(await select("#librarySend").isDisabled(), await select(".group-target").innerText())
+  assert.equal(await count(".move-files"), 0)
+  await changeProject("")
+  await byText("選び直す")
+  await byText("前へ")
+  await wait('.catalog-pages:has-text("52 件")')
+  assert.equal(await p.inputValue("#libraryQuestion"), "対象を確認")
+  await p.fill("#libraryQuestion", "")
+  await click(".catalog-selection input")
+  await byText("全52件を選択")
+  await byText("次へ")
+  await wait('.catalog-file:has-text("試験資料51")')
+  await click('.catalog-file:has-text("試験資料51") input')
+  await wait('.group-target:has-text("51 件")')
+  await byText("文書群をレビュー")
+  await byText("送信内容")
+  await wait('dialog:has-text("51 件")')
+  await byText("戻る")
+  const question = await p.inputValue("#libraryQuestion")
+  const stopped = await startDelayedAnswer("#librarySend")
+  await wait(".library-chat .pending-answer .body")
+  const aborted = waitForAnswerAbort()
+  await byText("中止")
+  await wait(".library-chat .interrupted-answer .body")
+  await aborted
+  stopped.finish()
+  assert.equal(await p.innerText(".interrupted-answer .body"), "最初の段落です。")
+  assert.equal(await p.inputValue("#libraryQuestion"), question)
+  assert.equal(await count(".library-start, .pending-answer"), 0)
+  await click("#librarySend")
+  await wait('.library-turn .body:has-text("51件を比較")')
+  assert.equal(await count(".interrupted-answer"), 0)
+  assert.equal(await count(".library-turn"), 1)
+  const payload = libraryRequests.at(-1).messages.at(-1).content
+  assert.match(payload,/Evidence00/)
+  assert.match(payload,/Evidence50/)
+  assert.doesNotMatch(payload,/Evidence51|付録内容/)
+  await shot("manager-review")
+  await p.fill("#libraryQuestion", "メインに残す質問")
+  await checkMathQuote(select(".library-turn .body"), "#libraryQuestion", mathExcerpt, true)
+  assert.equal(await p.inputValue("#libraryQuestion"), "メインに残す質問")
+  const quote = await quoteInChat(".library-turn .body", "51件を比較", "#libraryQuestion")
+  await p.keyboard.insertText("根拠は？")
+  assert.equal(await p.inputValue("#libraryQuestion"), quote + "根拠は？")
+  await p.selectOption('[aria-label="依頼の種類"]', "review")
+  const followup = await startDelayedAnswer("#librarySend")
+  await wait(".pending-answer .body")
+  await tab(0)
+  assert.equal(await p.inputValue("#libraryQuestion"), "メインに残す質問")
+  assert.equal(await count(".pending-answer"), 0)
+  const savedBranch = p.waitForResponse("**/api/library/threads/*")
+  followup.finish()
+  await savedBranch
+  await wait("#branchTabs .answered")
+  await tab(1)
+  await wait('.library-turn .body:has-text("次の段落です")')
+  assert.equal(await count(".library-turn"), 2)
+  await quoteInChat(".library-turn .user-message", "主張と根拠", "#libraryQuestion")
+  assert.equal(await count(".library-turn .body"), 0)
+  await click('.library-chat .branch-bar [title="取り消す"]')
+  assert.equal(await count(".library-turn .body"), 2)
+  await tab(0)
+  assert.equal(await count(".library-turn"), 1)
+  assert.equal(await p.inputValue("#libraryQuestion"), "メインに残す質問")
+  await p.fill("#libraryQuestion", "")
+  console.log("library branch: quote, draft, background answer, question-only fork and cancel")
+  await byText("解除")
+  await click('.catalog-file:has-text("試験資料51") input')
+  await click(".move-files")
+  await click('.folder-targets button:has-text("未整理")')
+  await byText("ここに移動")
+  await wait('.catalog-pages:has-text("51 件")')
+  await click('.folder-name[title="文献"]')
+  await wait('.catalog-selection:has-text("52 件")')
+  await p.fill(".catalog-search input", "試験資料00")
+  await wait('.catalog-selection:has-text("1 件")')
+  await select(".catalog-file").dragTo(select('.folder-name[title="文献"]'))
+  await wait('.catalog-file small:text-is("文献")')
+  await p.fill(".catalog-search input","試験資料0")
+  await wait('.catalog-selection:has-text("10 件")')
+  await p.fill("#libraryQuestion","分野ごとにフォルダ分けして")
+  await p.press("#libraryQuestion","Enter")
+  await wait(".proposal-open")
+  assert.equal(await count('.folder-name[title="文献/解析"]'),0)
+  await click(".proposal-open")
+  await wait('.catalog-evidence:has-text("文献/解析")')
+  await shot("manager-proposal")
+  await byText("10 件の移動を適用")
+  await click('.folder-name[title="文献/解析"]')
+  await wait('.catalog-selection:has-text("10 件")')
+  await click('.catalog-file:has-text("試験資料01") input')
+  await p.selectOption('[aria-label="依頼の種類"]',"markdown")
+  await p.fill("#libraryQuestion","この論文の教科書を作成")
+  await click("#librarySend")
+  await wait(".created-book")
+  await wait('.catalog-file:has-text("教科書")')
+  await shot("manager-book")
+  const download = p.waitForEvent("download")
+  await click(".created-book a")
+  assert.match(readFileSync(await (await download).path(),"utf8"),/Worked example/)
+  await p.fill("#libraryQuestion", "管理の下書き")
+  await click(".created-book button")
+  await rendered(1)
+  await p.fill("#question","文書の下書き")
+  await p.press(".docname","Home")
+  await wait('#libraryTab[aria-selected="true"]')
+  assert.equal(await p.inputValue("#libraryQuestion"),"管理の下書き")
+  await p.press("#libraryTab","Delete")
+  await p.press("#libraryTab","ArrowRight")
+  await rendered(1)
+  assert.equal(await p.inputValue("#question"),"文書の下書き")
+  await click("#libraryTab")
+  await click("#newChat")
+  await wait(".library-start")
+  await p.reload()
+  await wait('#libraryTab[aria-selected="true"]')
+  await click("#threads")
+  await click('dialog .choice-list button:has-text("主張")')
+  await wait(".created-book")
+  await tab(1)
+  await wait('.library-turn .body:has-text("次の段落です")')
+  assert.equal(await count(".created-book, .proposal-open, .done-moving"), 0)
+  await tab(0)
+  await wait(".created-book")
+  await p.setViewportSize({width:320,height:700})
+  await click('.library-chat .panelhead .icon')
+  await wait('.catalog-file')
+  const libraryButton = await select("#libraryTab").boundingBox()
+  const actions = await select(".top-actions").boundingBox()
+  assert(libraryButton.x + libraryButton.width <= actions.x)
+  assert(Math.abs(libraryButton.y - actions.y) < 2)
+  await shot("manager-small")
+  assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  await click('[title="フォルダ一覧"]')
+  await click('.folder-name[title="文献/解析"]')
+  await click('.chat-opener')
+  await wait(".created-book")
+  await shot("manager-chat-small")
+  await p.setViewportSize({width:1440,height:960})
+  console.log("library: folder import, 50+ files, cross-page scope, chat, moves, book, pin, drafts and history")
+}
+async function checkDirectorySync() {
+  const source = join(folder, "ローカル資料")
+  const notes = join(source, "ノート")
+  const note = join(notes, "作業.md")
+  mkdirSync(notes, { recursive: true })
+  writeFileSync(note, "# Local directory test")
+  writeFileSync(join(notes, "skip.txt"), "unsupported")
+  const openDialog = () => click('[aria-label="パスで取り込み・同期"].directory-button')
+  const path = p.getByRole("textbox", { name: "フォルダのパス" })
+  const sourceRow = '.directory-source[aria-label="' + source + '"]'
+  await click('.folders button:has-text("すべての文書")')
+  await openDialog()
+  await path.fill("relative")
+  await byText("取り込む")
+  await wait('dialog [role=alert]:has-text("絶対パス")')
+  await path.fill(source)
+  await byText("手動同期")
+  await shot("directory-path")
+  await byText("同期を開始")
+  await wait(sourceRow + ':has-text("追加 1件")')
+  await wait(sourceRow + ' .directory-open:has-text("ローカル資料")')
+  await click(sourceRow + ' .directory-open')
+  await wait('.catalog-heading h2:has-text("ローカル資料")')
+  await wait('.catalog-file:has-text("ローカル資料/ノート")')
+  assert.equal(await count(".catalog-file"), 1)
+  await p.reload()
+  await openDialog()
+  await wait(sourceRow)
+  writeFileSync(note, "# Changed content")
+  writeFileSync(join(source,"readme.md"), "# Second example")
+  await click(sourceRow + ' button:has-text("今すぐ同期")')
+  await wait(sourceRow + ':has-text("更新 1件")')
+  await shot("directory-sync")
+  await p.setViewportSize({ width: 320, height: 720 })
+  await shot("directory-small")
+  assert(await p.evaluate(() => {
+    const dialog = document.querySelector("dialog")
+    return dialog.scrollWidth <= dialog.clientWidth && document.documentElement.scrollWidth <= innerWidth
+  }))
+  await click(sourceRow + ' .directory-open')
+  await wait('.catalog-selection:has-text("2 件")')
+  await wait(".folder-sync")
+  unlinkSync(join(source, "readme.md"))
+  await click(".folder-sync")
+  await wait('.catalog-selection:has-text("1 件")')
+  await p.setViewportSize({ width: 1440, height: 960 })
+  await click('.folders button:has-text("同期履歴")')
+  await wait('.catalog-heading h2:has-text("同期履歴")')
+  await wait('.catalog-file:has-text("作業.md")')
+  assert.equal(await count(".catalog-file"), 2)
+  await openDialog()
+  await click(sourceRow + ' input[type=checkbox]')
+  await wait(sourceRow + ' .badge:has-text("自動同期")')
+  p.once("dialog", (d) => d.accept())
+  await click(sourceRow + ' button:has-text("同期を解除")')
+  await p.locator(sourceRow).waitFor({ state: "detached" })
+  assert.equal(readFileSync(note, "utf8"), "# Changed content")
+  const once = join(folder, "一度のみ")
+  mkdirSync(once)
+  writeFileSync(join(once, "一度だけ.md"), "# One time")
+  await path.fill(once)
+  await byText("取り込む")
+  await wait('.directory-source:has-text("追加 1件")')
+  await click(".directory-open")
+  await wait('.catalog-file:has-text("一度だけ.md")')
+  console.log("directories: local path, resync, history, restart-safe settings, mobile, unlink, one-time import")
+}
+const paneWidth = async (selector) => (await select(selector).boundingBox()).width
+async function resizePane(selector, dx) {
+  const grip = select(selector + " > .sidebar-grip")
+  const box = await grip.boundingBox()
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  const before = await paneWidth(selector)
+  await drag(x, y, x + dx, y)
+  const after = await paneWidth(selector)
+  assert(Math.abs((await grip.boundingBox()).x - box.x - dx) < 1, selector)
+  assert(Math.abs(Math.abs(after - before) - Math.abs(dx)) < 1, selector)
+  return after
+}
+async function checkLibraryGestures() {
+  await p.evaluate(() => localStorage.clear())
+  await p.reload()
+  await wait(".catalog-file")
+  const folders = await paneWidth(".folders")
+  const wider = await resizePane(".folders", 100)
+  const chat = await resizePane(".library-chat", -54)
+  await shot("manager-resized")
+  await p.reload()
+  await wait(".catalog-file")
+  assert.equal(await paneWidth(".folders"), wider)
+  assert.equal(await paneWidth(".library-chat"), chat)
+  await p.setViewportSize({ width: 1150, height: 800 })
+  assert((await paneWidth(".catalog")) >= 400)
+  assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await resizePane(".folders", -32)
+  await p.setViewportSize({ width: 1440, height: 960 })
+  const grip = select(".folders > .sidebar-grip")
+  await grip.press("ArrowLeft")
+  assert(Math.abs((await paneWidth(".folders")) - wider + 32 + 24) < 1)
+  await grip.dblclick()
+  assert.equal(await paneWidth(".folders"), folders)
+  const tabs = "#documentTabs [role=tab]"
+  assert.equal(await count(tabs), 0)
+  await p.fill(".catalog-search input", "試験資料")
+  await p.selectOption('[aria-label="並び順"]', "name")
+  const row = (i) => '.catalog-file:has(.file-data span:text-is("試験資料0' + i + '.md"))'
+  await click(row(0) + " input")
+  for (const i of [0, 1, 0]) await select(row(i) + " .catalog-open").click({ button: "middle" })
+  await wait('#libraryTab[aria-selected="true"]')
+  assert.equal(await count(tabs), 2)
+  assert.equal(await count("#viewer"), 0)
+  assert(await p.isChecked(row(0) + " input"))
+  assert.equal(await p.inputValue(".catalog-search input"), "試験資料")
+  await click(row(0) + " .catalog-open")
+  await rendered(1)
+  const thumb = await paneWidth(".thumb img")
+  const pages = await resizePane(".rail", 80)
+  assert((await paneWidth(".thumb img")) > thumb + 79)
+  await shot("pages-resized")
+  const active = await docId()
+  await click("#open")
+  await p.fill("dialog .catalog-search input", "試験資料02")
+  await select('dialog .library-file button:has-text("試験資料02.md")').click({ button: "middle" })
+  assert.equal(await count(tabs), 3)
+  assert(await p.isVisible("dialog"))
+  assert.equal(await p.inputValue("dialog .catalog-search input"), "試験資料02")
+  await click("dialog .dialoghead button")
+  assert.equal(await docId(), active)
+  await select(tabs + ':has-text("試験資料02.md")').click({ button: "middle" })
+  assert.equal(await count(tabs), 2)
+  await p.reload()
+  await rendered(1)
+  assert.equal(await paneWidth(".rail"), pages)
+  console.log("gestures: sidebar resize, persistence, reset, middle-click from library and quick open")
+  // Let a shorter document finish loading only after the next tab is visible.
+  // A late PDF.js response must not change the page count used for search.
+  const shortTab = tabs + ':has-text("試験資料01.md")'
+  const slides = tabs + ':has-text("slides.pdf")'
+  // Hold the first visit, since returning to a visited tab reuses the file.
+  const short = (await select(shortTab).getAttribute("id")).slice("doc-".length)
+  await upload("slides.pdf")
+  const held = new Promise((resolve) => {
+    void p.route("**/docs/" + short + "/file", resolve, { times: 1 })
+  })
+  await click(shortTab)
+  const delayed = await Promise.race([held, sleep(6500)])
+  assert(delayed)
+  await click(slides)
+  await rendered(1)
+  await delayed.continue()
+  await pause()
+  await click("#search")
+  await p.fill("#searchBox input", "Diagram B")
+  await p.waitForFunction(() => document.querySelector("#searchBox span").innerText === "1 / 1")
+  await rendered(2)
+  console.log("tab switch: late shorter document does not break search")
+  const canvas = await select(pdfPage(2) + " canvas").elementHandle()
+  const files = []
+  const record = (r) => {
+    if (r.url().endsWith("/file")) files.push(r.url())
+  }
+  p.on("request", record)
+  await click(shortTab)
+  await rendered(1)
+  assert.equal(await count("#searchBox"), 0)
+  const firstTab = tabs + ':has-text("試験資料00.md")'
+  await click(firstTab)
+  await rendered(1)
+  await select(slides).evaluate(async (tab, canvas) => {
+    tab.click()
+    await new Promise(requestAnimationFrame)
+    if (!canvas.isConnected || !canvas.width || !canvas.getBoundingClientRect().height)
+      throw Error("the rendered page was missing on the first frame after switching")
+  }, canvas)
+  assert.equal(await count("#viewer"), 1)
+  assert.equal(await p.inputValue("#page"), "2")
+  assert.equal(await p.inputValue("#searchBox input"), "Diagram B")
+  await click("#libraryTab")
+  await wait(".catalog")
+  assert.equal(await count("#viewer"), 0)
+  await click(slides)
+  await rendered(2)
+  assert.deepEqual(files, [])
+  // A fourth reader releases the least recently visited tab. The first
+  // document is still warm because we just revisited it.
+  await upload("paper.pdf")
+  await select(".rail .sidebar-grip").press("ArrowLeft")
+  await click(firstTab)
+  await rendered(1)
+  assert.equal(await paneWidth(".rail"), pages - 24)
+  assert.equal(files.length, 1)
+  await click(shortTab)
+  await rendered(1)
+  assert.equal(files[1], url + "/api/docs/" + short + "/file")
+  p.off("request", record)
+  const workers = p.workers().filter((worker) => worker.url().includes("pdf.worker"))
+  assert.equal(workers.length, 1)
+  const closed = workers[0].waitForEvent("close")
+  await select(shortTab).click({ button: "right" })
+  await click('.tab-menu button:has-text("ほかのタブを閉じる")')
+  await click(".close-document")
+  await closed
+  assert.equal(await count("#viewer"), 0)
+  console.log("tab switch: first-frame reuse, search, sidebar, eviction and worker release")
+}
 try {
-  await serve()
+  await serve(false, true)
   browser = await launchChromium({ ignoreDefaultArgs: ["--hide-scrollbars"] })
   p = await browser.newPage({ viewport: { width: 1440, height: 960 }, locale: "ja-JP" })
   p.setDefaultTimeout(6500)
+  await p.exposeFunction("unexpectedSound", (source) => errors.push("Unexpected sound: " + source))
+  await p.addInitScript(() => {
+    document.addEventListener("play", () => window.unexpectedSound("media"), true)
+    for (const name of ["Audio", "AudioContext", "webkitAudioContext", "Notification"]) {
+      if (!window[name]) continue
+      window[name] = new Proxy(window[name], {
+        construct(target, args) {
+          window.unexpectedSound(name)
+          return Reflect.construct(target, args)
+        },
+      })
+    }
+  })
   await p.route("**/*", (route) => {
     const target = route.request().url()
     if (target.startsWith(url + "/")) return route.continue()
@@ -735,8 +1347,18 @@ try {
   p.on("console", (m) => {
     if (m.type() === "error") console.log(m.text().slice(0, 200))
   })
+  const response = await p.goto(url)
+  assert.match(response.headers()["content-security-policy"], /media-src 'none'/)
+  await checkLibrary()
+  await checkDirectorySync()
+  await checkLibraryGestures()
+  await p.evaluate(() => localStorage.clear())
+  await p.goto("about:blank")
+  await stop()
+  await serve()
   await p.goto(url)
   await shot("welcome")
+  await checkWelcomeTheme()
   await byText("サンプルを開く")
   await rendered(1)
   await click('[title="ファイル名を変更"]')
@@ -749,6 +1371,7 @@ try {
   await shot("table")
   const first = await send("この二つの設定は何が違う？")
   await wait(".body table")
+  await checkReaderTheme()
   await checkAnchor(3, [0.071, 0.355, 0.856, 0.203])
   await shot("answer")
   const original = await position()
@@ -757,6 +1380,27 @@ try {
   await click("#back")
   await pause()
   assert(Math.abs((await position()) - original) < 3)
+  await select(".answer .body").click({ button: "right" })
+  assert.equal(await count("#branchTabs [role=tab]"), 1)
+  await p.fill("#question", "メインに残す質問")
+  const quote = await quoteInChat(".answer .body strong", "低遅延")
+  await shot("selection-branch")
+  await p.keyboard.insertText("とは？")
+  await tab(0)
+  assert.equal(await p.inputValue("#question"), "メインに残す質問")
+  await tab(1)
+  assert.equal(await p.inputValue("#question"), quote + "とは？")
+  await quoteInChat(".user-message p", "二つの設定")
+  assert.equal(await count(".answer"), 0)
+  await click("#cancel")
+  await wait("#msg-" + first.answer)
+  assert.equal(await p.inputValue("#question"), quote + "とは？")
+  await click("#cancel")
+  await wait('#branchTabs [aria-selected="true"]:has-text("メイン")')
+  assert.equal(await p.inputValue("#question"), "メインに残す質問")
+  await p.fill("#question", "")
+  assert.equal((await data()).threads[0].messages.length, 2)
+  console.log("selection branch: nested markup, two line breaks, caret, source draft, nested fork and cancel")
   await branch()
   await p.fill("#question", "下書き")
   await tab(0)
@@ -765,8 +1409,8 @@ try {
   assert.equal(await p.inputValue("#question"), "下書き")
   const power = await send("電池を長持ちさせたい場合は？")
   await tab(0)
-  await branch()
-  const fast = await send("応答速度を優先する場合は？")
+  const quotedMode = await quoteInChat(".answer .body strong", "低遅延モード")
+  const fast = await send(quotedMode + "応答速度を優先する場合は？")
   assert(!(await count("#msg-" + power.answer)))
   assert.equal(await count(".answer"), 2)
   await click('[title="前の枝"]')
@@ -783,6 +1427,7 @@ try {
   await send("二つの設定を図で比較して")
   await wait(".answer-figure img")
   await select(".answer-figure img").evaluate((img) => img.decode())
+  await select(".answer-figure").scrollIntoViewIfNeeded()
   await shot("diagram")
   await click(".answer-figure")
   await wait("dialog .figure-view img")
@@ -817,6 +1462,12 @@ try {
   const textMarks = await textAnchors(4)
   assert(textMarks.length >= 2)
   assert.deepEqual((await data()).threads[0].messages.at(-1).trace.refs, [power.answer])
+  await p.getByRole("button", { name: "履歴", exact: true }).click()
+  const history = p.getByRole("dialog", { name: "履歴" }).locator(".choice-list button")
+  // The newer conversation is on page 4, the older one on page 3.
+  assert.match(await history.nth(0).innerText(), /この設定にも注意書きが当てはまる？/)
+  assert.match(await history.nth(1).innerText(), /この二つの設定は何が違う？/)
+  await p.keyboard.press("Escape")
   await click("button.quoted")
   await wait("#msg-" + power.answer)
   await rendered(3)
@@ -852,6 +1503,9 @@ try {
   const markdown = await docId()
   await click('#documentTabs [role=tab]:has-text("AURA H1")')
   await rendered(3)
+  // Start with only the current reader loaded for the delayed-file test.
+  await p.reload()
+  await rendered(3)
   await wait("#msg-" + power.answer)
   await p.fill("#question", "分岐の下書き")
   const download = new Promise((resolve) => {
@@ -882,8 +1536,7 @@ try {
   assert.equal(await p.inputValue("#question"), "分岐の下書き")
   assert.equal(await p.locator("#feed").evaluate((el) => el.scrollTop), 86)
   await upload("slides.pdf")
-  await click("#newChat")
-  await byText("このページ（p.1）")
+  await newPageChat(1)
   await send("このページを説明")
   await rect(1, 0.15, 0.29, 0.54, 0.88)
   await send("この図を説明")
@@ -891,6 +1544,20 @@ try {
     (await data()).threads.map((t) => t.origin.type),
     ["rect", "page"],
   )
+  await newPageChat(1)
+  await p.fill("#question", "起点を変えても残す質問")
+  await p.selectOption(chatOrigin, "rect")
+  await wait(".crop-wrap img")
+  await p.selectOption("#scope", "selection")
+  await p.selectOption(chatOrigin, "doc")
+  assert.equal(await p.inputValue("#scope"), "all")
+  assert.equal(await count(".crop-wrap"), 0)
+  await p.selectOption(chatOrigin, "page")
+  assert.equal(await p.inputValue("#scope"), "search")
+  assert.equal(await p.inputValue("#question"), "起点を変えても残す質問")
+  await click("#cancel")
+  await wait(".answer")
+  assert.equal((await data()).threads.length, 2)
   await upload("scan.pdf")
   await wait('.index-status:has-text("OCR")')
   assert.match(await p.innerText(".index-status"), /OCR/)
@@ -934,8 +1601,7 @@ try {
   )
   await upload("paper.pdf")
   await goto(2)
-  await click("#newChat")
-  await byText("このページ（p.2）")
+  await newPageChat(2)
   await send("式を説明してください")
   await branch()
   const derivation = await send("前ページの式から導出してください")
@@ -944,7 +1610,8 @@ try {
   await send("図を解釈して")
   await tab(1)
   await wait("#msg-" + derivation.answer)
-  await click("#msg-" + derivation.answer + ' .ref:has-text("p.1")')
+  await click("#msg-" + derivation.answer + " .audit")
+  await click('dialog .ref:has-text("p.1")')
   await rendered(1)
   await click("#back")
   await pause()
@@ -970,6 +1637,8 @@ try {
   await select(".body .katex-display").scrollIntoViewIfNeeded()
   await shot("math")
   assert.equal(await count("dialog"), 0)
+  await checkMathQuote(body, "#question", "$v(t)=v_0+at$", false)
+  console.log("chat TeX: mixed prose, exact inline and display sources, partial formula, copy and branch")
   await wait(".body pre code")
   assert.equal(requests.length, 1)
   assert(!JSON.stringify(requests[0]).includes("図を解釈して"))
@@ -1006,7 +1675,18 @@ try {
   await click("#back")
   await pause()
   assert(Math.abs((await position()) - before) < 3)
+  await p.fill("#page", "241")
+  await p.press("#page", "Enter")
+  await rendered(241)
+  assert.equal(await p.inputValue("#page"), "241")
+  await click("#back")
+  await pause()
   await click(".outline-toggle")
+  const bookmarks = await resizePane(".rail.toc", 64)
+  await click(".outline-toggle")
+  assert((await paneWidth(".rail")) < bookmarks)
+  await click(".outline-toggle")
+  assert.equal(await paneWidth(".rail.toc"), bookmarks)
   await byText("Chapter 7")
   await rendered(241)
   await click("#back")
@@ -1057,7 +1737,7 @@ try {
     "of 320 at first read, link, outline, return, search, scrollbar drag beside resize grip",
   )
   await checkDocumentTabs()
-  assert.equal(requests.length, 5)
+  assert.equal(requests.length, 6)
   await p.evaluate(() => localStorage.removeItem("folio-live"))
   await p.goto("about:blank")
   await stop()
@@ -1118,14 +1798,34 @@ try {
   await p.selectOption("#codex-model", "gpt-6.3-astra")
   assert.equal(await p.inputValue("#codex-effort"), "high")
   await p.selectOption("#codex-model", "fixture")
+  await byText("既定に戻す")
   await byText("完了")
+  await p.fill("#question", "モデル変更前の下書き")
+  await click(".panelhead .badge")
+  await wait(".effort-options")
+  assert.equal(await count("dialog"), 0)
+  const badge = await select(".panelhead .badge").boundingBox()
+  const picker = await select(".model-picker").boundingBox()
+  assert(picker.y >= badge.y + badge.height && picker.y < badge.y + badge.height + 20)
+  assert(picker.x <= badge.x && picker.x + picker.width >= badge.x + badge.width)
+  await shot("codex-picker")
+  await click('.model-options [title="fixture"]')
+  assert.deepEqual(await p.locator(".effort-options button").allTextContents(), ["low", "high"])
+  assert.equal(await p.innerText('.effort-options [aria-pressed="true"]'), "low")
+  await click('.effort-options button:text-is("high")')
+  await click("#question")
+  assert.equal(await count(".model-picker"), 0)
+  assert.equal(await p.inputValue("#question"), "モデル変更前の下書き")
   await p.reload()
   await rendered(1)
   assert.match(await p.innerText(".panelhead .badge"), /fixture · high/)
   assert.equal(await p.inputValue("#scope"), "search")
   assert.match(await p.innerText("#scope option:checked"), /元PDFを調べる/)
-  await click("#newChat")
-  await byText("このページ（p.1）")
+  assert.equal(await p.inputValue(chatOrigin), "page")
+  await p.selectOption("#scope", "page")
+  await p.fill("#question", "リセット前の下書き")
+  await newPageChat(1)
+  await shot("new-chat")
   await p.fill("#question", "このページを要約してください")
   await click(".preview-send")
   await wait("#confirm")
@@ -1141,21 +1841,41 @@ try {
   await p.press("#question", "Shift+Enter")
   assert.match(await p.inputValue("#question"), /\n/)
   assert.equal(await count("dialog"), 0)
+  // The final text can arrive in the same read as the disconnect, without
+  // a trailing newline or time for React to paint any of the earlier deltas.
+  await p.route("**/docs/*/ask", (route) => route.fulfill({
+    contentType: "application/x-ndjson",
+    body: [
+      { type: "delta", text: "置き換える部分" },
+      { type: "replace", text: "訂正後" },
+      { type: "delta", text: "の本文" },
+    ].map((event) => JSON.stringify(event)).join("\n"),
+  }), { times: 1 })
+  await click("#send")
+  await wait(".interrupted-answer .body")
+  assert.equal(await p.innerText(".interrupted-answer .body"), "訂正後の本文")
+  assert.equal((await data()).threads.length, 0)
+  assert.match(await p.inputValue("#question"), /このページを要約してください/)
   writeFileSync(codexLog + ".pause", "")
   await p.press("#question", "Enter")
   await wait('.pending-answer .body:has-text("テスト")')
+  assert.equal(await count(".interrupted-answer"), 0)
   assert.equal(await p.innerText(".pending-answer .body"), "テスト")
   assert.equal((await data()).threads.length, 0)
   assert.equal(await count(".pending-answer .fork, .pending-answer .audit"), 0)
   await shot("codex-streaming")
   unlinkSync(codexLog + ".pause")
   await wait(".answer .audit")
+  assert.equal(await count(".interrupted-answer"), 0)
   assert.equal(await count("dialog"), 0)
   assert.match(await p.innerText(".answer"), /テスト回答/)
   const trace = (await data()).threads[0].messages.at(-1).trace
   assert.equal(trace.model, "fixture")
   assert.equal(trace.effort, "high")
   assert.equal(trace.additional[0].original, true)
+  assert.equal(trace.scope, "search")
+  assert.equal(trace.fileAccess.pages, null)
+  assert(trace.additional.some((s) => s.p === 4 && s.original && !s.snippet))
   const crop = trace.additional.find((s) => s.kind === "rect")
   const originalImage = select('.answer-figure img[alt="確認した部分"]')
   await originalImage.evaluate((img) => img.decode())
@@ -1165,20 +1885,23 @@ try {
   await wait("dialog .figure-view")
   await p.keyboard.press("Escape")
   assert.deepEqual(trace.viewer, { current: 1, pages: [1, 2] })
-  assert.match(await p.innerText(".answer .reading-summary"), /元PDFを参照\s+p\.1/)
-  assert.match(await p.innerText(".answer .reading-summary"), /文字位置・サイズ.*部分拡大/s)
-  assert.equal(requests.length, 5)
+  assert.equal(await count(".answer .reading-summary, .answer .coverage, .answer .ref"), 0)
+  assert.equal(await p.innerText(".answer .inline-cite"), "p.1")
+  assert.equal(requests.length, 6)
   await click(".panelhead .badge")
-  await wait("#codex-model:enabled")
+  await wait(".effort-options")
   await byText("既定に戻す")
-  assert.equal(await p.inputValue("#codex-model"), "gpt-6.3-astra")
-  assert.equal(await p.inputValue("#codex-effort"), "medium")
-  await byText("完了")
+  assert.equal(await p.innerText('.effort-options [aria-pressed="true"]'), "medium")
+  await p.keyboard.press("Escape")
+  assert.equal(await count(".model-picker"), 0)
+  assert.equal(await count(".panelhead .badge:focus"), 1)
   assert.match(await p.innerText(".panelhead .badge"), /gpt-6\.3-astra · medium/)
-  assert.match(await p.innerText(".answer .badge"), /fixture · high/)
+  assert.doesNotMatch(await p.innerText(".answer"), /fixture|AIに提供|元PDFを直接調べます/)
   await click(".answer .audit")
   assert.match(await p.innerText("dialog"), /fixture · high/)
   assert.match(await p.innerText("dialog"), /元PDFを調べる/)
+  assert.match(await p.innerText("dialog .reading-summary"), /元PDFを参照\s+p\.1/)
+  assert.match(await p.innerText("dialog .reading-summary"), /文字位置・サイズ.*部分拡大/s)
   await click('dialog .ref:has-text("元PDFの一部")')
   await wait(".hit.destination.rect")
   await shot("codex-pdf-region")
@@ -1212,15 +1935,66 @@ try {
     await wait('.docname:has-text("' + name + '")')
     await rendered(1)
     await goto(2)
+    assert.equal(await p.innerText(chatOrigin + " option:checked"), "このページ（p.2）")
     assert.match(await p.innerText("#scope option:checked"), new RegExp("元" + label + "を調べる"))
     await send("この式を説明して")
     assert.equal(await count("dialog"), 0)
-    const result = (await data()).threads[0].messages.at(-1).trace
+    const thread = (await data()).threads[0]
+    assert.equal(thread.origin.type, "page")
+    assert.equal(thread.origin.p, 2)
+    const result = thread.messages.at(-1).trace
     assert.deepEqual(result.viewer, { current: 2, pages: [1, 2, 3] })
     assert.equal(result.sourceReads.length, 1)
-    assert.match(await p.innerText(".answer"), /原文を参照/)
+    assert.match(result.notes.join(" "), /索引済み/)
+    assert.doesNotMatch(await p.innerText(".answer"), /原文を参照|索引済み|取得できます|AIに提供|出典・関連/)
+    assert.equal(await count(".answer .reading-summary, .answer .coverage, .answer .ref"), 0)
+    assert.equal(await p.innerText(".answer .inline-cite"), "p.1")
+    if (ext === "md") await shot("markdown-reply")
+    await click(".answer .audit")
+    const details = await p.innerText("dialog")
+    assert.match(details, new RegExp(label + " の原文を 1 回取得"))
+    for (const note of result.notes) assert(details.includes(note))
+    if (ext === "md") await shot("markdown-references")
+    await p.keyboard.press("Escape")
   }
   console.log("Codex HTML and Markdown: current page, neighbors, original source, direct send")
+  await click("#libraryTab")
+  await wait('.group-target:has-text("検索範囲")')
+  await click(".library-chat .panelhead .badge")
+  await click('.model-options [title="fixture"]')
+  await click('.effort-options button:text-is("high")')
+  await p.keyboard.press("Escape")
+  assert.equal(await count("dialog, .model-picker"), 0)
+  assert.match(await p.innerText(".panelhead .badge"), /fixture · high/)
+  await p.selectOption('[aria-label="依頼の種類"]', "search")
+  await p.fill("#libraryQuestion", "reading.md を探して検算し、グラフ化して")
+  await click("#librarySend")
+  await select('.match-file:has-text("reading.md")').waitFor({timeout: 35000})
+  assert.equal(await p.innerText(".group-source"), "対象と処理内容")
+  assert.doesNotMatch(await p.innerText(".library-turn"), /fixture|検索範囲|本文参照 1 件/)
+  const plot = select(".library-turn .calculations img")
+  await plot.evaluate((img) => img.decode())
+  await plot.click()
+  await wait("dialog .calculation-large")
+  await p.keyboard.press("Escape")
+  await click(".calculations summary")
+  assert.match(await p.innerText(".calculations details"), /plt.plot[\s\S]*42/)
+  for (const [selector, ext] of [["details button", ".py"], ["a", ".png"]]) {
+    const downloaded = p.waitForEvent("download")
+    await click(".calculations " + selector)
+    assert((await downloaded).suggestedFilename().endsWith(ext))
+  }
+  await shot("library-calculation")
+  await click(".group-source")
+  await wait('dialog:has-text("検索範囲")')
+  assert.match(await p.innerText("dialog"), /fixture · high/)
+  assert.match(await p.innerText("dialog"), /本文・原文の取得 1 件/)
+  await wait('.catalog-evidence:has-text("原文")')
+  await p.keyboard.press("Escape")
+  await click(".match-file")
+  await wait('.docname:has-text("reading.md")')
+  assert.match(await p.innerText(".panelhead .badge"), /fixture · high/)
+  console.log("Codex library: scoped search, actual Python result, plot zoom, downloads, evidence")
   assert.deepEqual(errors, [])
   console.log("PASS")
 } catch (e) {

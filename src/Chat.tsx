@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import {
   ArrowUp,
   ArrowUpRight,
@@ -7,23 +7,21 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Copy,
   FileText,
   GitBranch,
   Link2,
-  LoaderCircle,
   MessageSquare,
   Paperclip,
   Quote,
   Scan,
   Sparkles,
+  Square,
   X,
 } from "lucide-react"
 import {
   api,
   ask,
   ancestors,
-  type AnswerUpdate,
   imageUrl,
   labels,
   modelLabel,
@@ -35,7 +33,6 @@ import {
   type Section,
   tabLabel,
   type Data,
-  type Config,
   type Thread,
   type Message,
   type Origin,
@@ -43,18 +40,29 @@ import {
   type Scope,
   type Plan,
   type Target,
-  type Tab,
   type Source,
 } from "./api"
 import { Modal, Icon } from "./ui"
+import { Sidebar } from "./Sidebar"
+import { ChatModel, type ModelControls } from "./CodexSettings"
 import { AnswerBody } from "./AnswerBody"
+import {
+  CopyAnswer,
+  InterruptedAnswer,
+  PendingAnswer,
+  pendingAnswer,
+  type PartialReply,
+  type Pending,
+} from "./ChatProgress"
+import { Calculations, calculationNote } from "./Calculations"
 import { Coverage, pageRanges, SectionPicker } from "./Reading"
 import type { Activity } from "./DocumentTabs"
-import { moved, savedIds, TabStrip } from "./TabStrip"
+import { BranchTabs, branchSelection, focusBranch, useBranchFeed } from "./ChatBranches"
 
 type Input = {
   text: string
   scope: Scope
+  interrupted?: PartialReply & { owner: string }
   section?: Section
   reset?: boolean
   refs: string[]
@@ -62,115 +70,26 @@ type Input = {
 }
 const fresh = (scope: Scope = "all"): Input => ({ text: "", scope, refs: [], omit: [] })
 const originIcons = { doc: BookOpen, page: FileText, text: Quote, rect: Scan }
-export type Draft = { id: number; origin: Origin; prompt: string }
-type Props = {
+export type Draft = { id: number; origin: Origin; prompt: string; selection?: Origin }
+type Props = ModelControls & {
   data: Data
   page: number
   thread?: Thread
   draft?: Draft
+  changeOrigin: (origin: Origin) => void
   active: boolean
   onActivity: (id: string, value?: Activity) => void
   hidden: boolean
-  config: Config
-  live: boolean
   select: (thread: Thread, tab?: string, jump?: boolean, mid?: string) => void
   locate: (o: Origin) => void
   refresh: (target?: Target) => Promise<void>
-  update: (width: number) => void
+  width?: number
+  update: (width?: number) => void
   close: () => void
   cancel: () => void
   settings: () => void
   report: (text: string) => void
   focus?: { id: string }
-}
-
-// Keep receiving while the tab is hidden. Only the provisional answer needs
-// to re-render as text arrives, even in a conversation with a long history.
-function pendingAnswer(owner: string, req: Ask, model: string) {
-  let state = { status: "送信内容を準備しています…", text: "" }
-  let timer: number | undefined
-  const listeners = new Set<() => void>()
-  return {
-    owner,
-    question: req.q,
-    model,
-    read: () => state,
-    subscribe(listener: () => void) {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    },
-    update(event: AnswerUpdate) {
-      if (event.type === "status") state = { ...state, status: event.text }
-      else {
-        const text = event.type === "delta" ? state.text + event.text : event.text
-        state = { text, status: "回答を生成しています…" }
-      }
-      // Coalesce small deltas before parsing Markdown and math.
-      if (listeners.size && timer === undefined)
-        timer = window.setTimeout(() => {
-          timer = undefined
-          listeners.forEach((notify) => notify())
-        }, 50)
-    },
-  }
-}
-type Pending = ReturnType<typeof pendingAnswer>
-
-function PendingAnswer({ id, pending, follow }: { id: string; pending: Pending; follow: () => void }) {
-  const { status, text } = useSyncExternalStore(pending.subscribe, pending.read)
-  useLayoutEffect(follow, [pending, status, text])
-  return (
-    <div className="pending-answer">
-      <div className="user-message"><p>{pending.question}</p></div>
-      <div className="answer" aria-busy="true">
-        <div className="answer-label">
-          <Sparkles />
-          アシスタント<span className="badge">{pending.model}</span>
-        </div>
-        {text && <AnswerBody id={id} text={text} />}
-        <div role="status" className="waiting">
-          <LoaderCircle className="sending" /> {status}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function Tabs({ thread, onSelect }: { thread: Thread; onSelect: (tab: Tab) => void }) {
-  // Branch numbers and parent links belong to the conversation. Only the
-  // presentation order is local, and newly created branches go at the end.
-  const key = "folio-branches-" + thread.id
-  const [order, setOrder] = useState(() => savedIds(key) || [])
-  const remaining = new Map(thread.tabs.map((tab) => [tab.id, tab]))
-  const tabs: Tab[] = []
-  for (const id of order) {
-    const tab = remaining.get(id)
-    if (tab) tabs.push(tab)
-    remaining.delete(id)
-  }
-  tabs.push(...remaining.values())
-  return (
-    <TabStrip
-      id="branchTabs"
-      items={tabs}
-      active={thread.active}
-      select={onSelect}
-      title={(tab) => tab.label || "未送信"}
-      move={(from, to) => {
-        const next = moved(tabs.map((t) => t.id), from, to)
-        setOrder(next)
-        localStorage.setItem(key, JSON.stringify(next))
-      }}
-    >
-      {(tab) => (
-        <>
-          {!!tab.number && <GitBranch />}
-          {tabLabel(tab)}
-          {!tab.label && <span className="unsent" />}
-        </>
-      )}
-    </TabStrip>
-  )
 }
 
 function CitationPreview({
@@ -237,6 +156,7 @@ function PlanDialog({
               ? "「送信」を押すと、以下の質問と資料を指定の接続先へ送ります。"
               : "以下の質問と資料を使用します。外部には送信しません。"}
         </p>
+        {plan.provider === "codex" && <small>{calculationNote}</small>}
         <h4>今回の質問</h4>
         <div>{plan.q}</div>
         <h4>
@@ -348,14 +268,17 @@ export function Chat({
   page,
   thread,
   draft,
+  changeOrigin,
   active,
   onActivity,
   hidden,
-  config,
   live,
+  setLive,
+  codex,
   select,
   locate,
   refresh,
+  width,
   update,
   close,
   cancel,
@@ -363,6 +286,7 @@ export function Chat({
   report,
   focus,
 }: Props) {
+  const { config } = codex
   const id = data.document.id,
     base = "docs/" + id
   const current = draft ? undefined : thread
@@ -395,36 +319,18 @@ export function Chat({
   const [audit, setAudit] = useState<Message>()
   const [pendingReview, setReview] = useState<{ owner: string; plan: Plan; req: Ask }>()
   const review = pendingReview?.owner === owner ? pendingReview : undefined
-  const [busy, setBusy] = useState(false)
-  const [sending, setSending] = useState<Pending>()
+  const [working, setWorking] = useState(false)
+  const [sending, setSending] = useState<Pending & { owner: string }>()
+  const busy = working || !!sending
   const pending = sending?.owner === owner ? sending : undefined
+  const interrupted = input.interrupted?.owner === owner ? input.interrupted : undefined
   const inputText = pending ? "" : input.text
   const [error, setError] = useState("")
   const [reply, setReply] = useState<Target>()
   const [filter, setFilter] = useState("")
-  const feed = useRef<HTMLDivElement>(null)
   const question = useRef<HTMLTextAreaElement>(null)
-  const resizeStart = useRef({ x: 0, width: 0 })
-  const scroll = useRef<Record<string, number>>({})
-  const attachFeed = useCallback(
-    (el: HTMLDivElement | null) => {
-      feed.current = el
-      if (!el) return
-      const remember = () => {
-        if (!el.clientHeight) return
-        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) delete scroll.current[key]
-        else scroll.current[key] = el.scrollTop
-      }
-      el.addEventListener("scroll", remember)
-      return () => {
-        // The last scroll event may still be queued when the tab is detached.
-        remember()
-        el.removeEventListener("scroll", remember)
-        feed.current = null
-      }
-    },
-    [key],
-  )
+  const openingBranch = useRef<string>(undefined)
+  const { attachFeed, scroll, restore, follow } = useBranchFeed(key)
   const visible = active && !hidden
   const unread = reply && (!visible || reply.tab !== tab?.id)
   let activity: Activity | undefined
@@ -438,34 +344,35 @@ export function Chat({
   useEffect(() => {
     if (reply && !unread) setReply(undefined)
   }, [reply, unread])
-  const restore = () => {
-    const el = feed.current!
-    el.scrollTop = scroll.current[key] ?? el.scrollHeight
-  }
-  const follow = () => {
-    if (feed.current && scroll.current[key] === undefined) restore()
-  }
   useLayoutEffect(() => {
     if (!question.current) return
     const el = question.current
     el.style.height = "auto"
     if (inputText) el.style.height = el.scrollHeight + "px"
   }, [inputText, key, hidden, active])
+  useLayoutEffect(follow, [interrupted])
   useLayoutEffect(() => {
     if (!active || hidden) return
     restore()
-    if ((draft || tab?.fork === tab?.tip) && !document.activeElement?.closest('[role="tablist"]'))
+    if (openingBranch.current === key && question.current) {
+      openingBranch.current = undefined
+      focusBranch(question.current)
+    } else if ((draft || tab?.fork === tab?.tip) && !document.activeElement?.closest('[role="tablist"]')) {
       question.current?.focus({ preventScroll: true })
-  }, [key, active, hidden, tab?.tip, draft])
-  useEffect(() => {
+    }
+  }, [key, active, hidden, tab?.tip, draft?.id])
+  // Only starting a new draft resets its text. Following the reader or
+  // changing the starting point must leave the question and focus intact.
+  useLayoutEffect(() => {
     if (!draft) return
+    setError("")
     setInputs((s) => ({ ...s, draft: { ...fresh(defaultScope), text: draft.prompt } }))
-  }, [draft?.prompt, draft?.origin.type, draft?.origin.boxes])
+  }, [draft?.id])
   useEffect(() => {
     if (!focus) return
     const el = document.getElementById("msg-" + focus.id)
     el?.scrollIntoView({ block: "center" })
-    el?.animate([{ background: "#ffdf91" }, { background: "transparent" }], { duration: 2000 })
+    el?.animate([{ background: "var(--highlight)" }, { background: "transparent" }], { duration: 2000 })
   }, [focus])
   // Keep this document's inputs, scroll offsets and async work alive without
   // mounting any of its dialogs, focus targets or messages in another tab.
@@ -474,9 +381,11 @@ export function Chat({
   const messages = data.threads.flatMap((t) => t.messages)
   const byId = new Map(messages.map((m) => [m.id, m]))
   const originOf = (m: Message) => data.threads.find((t) => t.id === m.thread)!
-  async function run(fn: () => Promise<void>) {
-    if (busy) return
-    setBusy(true)
+  async function run(fn: () => Promise<void>, operation: "edit" | "send" | "branch" = "edit") {
+    // A saved message can be branched while a reply is still in flight.
+    // Keep the send lock until that reply returns, even if the fork finishes first.
+    if (working || (sending && operation !== "branch")) return
+    if (operation !== "send") setWorking(true)
     setError("")
     try {
       await fn()
@@ -485,7 +394,7 @@ export function Chat({
       if (e instanceof SectionChoice) setChoices({ owner, message: e.message, sections: e.sections })
       else setError((e as Error).message)
     } finally {
-      setBusy(false)
+      if (operation !== "send") setWorking(false)
     }
   }
   function showSections() {
@@ -501,41 +410,45 @@ export function Chat({
     setPanel(undefined)
     select(originOf(m), m.tab, true, m.id)
   }
-  function newBranch(m: Message) {
+  function newBranch(m: Message, text = "") {
     if (!tab) return
     void run(async () => {
       const t = await api<Target>(base + "/tabs/" + tab.id + "/fork/" + m.id, {})
-      setInputs((s) => ({ ...s, [t.tab]: fresh(m.trace.scope || input.scope) }))
+      setInputs((s) => ({ ...s, [t.tab]: { ...fresh(m.trace.scope || input.scope), text } }))
+      openingBranch.current = t.tab
       await refresh(t)
-      question.current?.focus({ preventScroll: true })
-    })
+    }, "branch")
   }
   function cancelBranch() {
     if (draft) {
       cancel()
       return
     }
-    if (tab && !tab.label)
-      void run(async () =>
-        refresh(await api<Target>(base + "/tabs/" + tab.id, undefined, "DELETE")),
-      )
+    if (tab && !tab.label && !pending)
+      void run(async () => {
+        const target = await api<Target>(base + "/tabs/" + tab.id, undefined, "DELETE")
+        await refresh(target)
+      }, "branch")
   }
   async function send(req: Ask, reviewed?: Plan) {
-    const progress = pendingAnswer(owner, req, live ? modelLabel(config) || config.model : "模擬回答")
+    const progress = pendingAnswer(req.q, req.mode === "live", "送信内容を準備しています…")
+    const { signal } = progress.controller
     delete scroll.current[key]
-    setSending(progress)
+    setSending({ ...progress, owner })
     setReview(undefined)
+    let target: Target | undefined
     try {
       // Bind one-click sends to the same source snapshot as an explicit preview.
       let confirm = reviewed?.confirm
       if (req.mode === "live") {
-        const preview = reviewed ?? (await api<Plan>(base + "/preview", req))
+        const preview = reviewed ?? (await api<Plan>(base + "/preview", req, "POST", signal))
         if (
           !live ||
           preview.provider !== config.provider ||
           preview.destination !== config.url ||
           preview.model !== config.model ||
           (preview.effort ?? undefined) !== config.effort ||
+          (preview.provider === "codex" && preview.vision !== config.vision) ||
           (preview.fileAccess && preview.fileAccess.vision !== config.vision) ||
           (!config.vision && preview.sources.some((s) => s.image))
         ) {
@@ -558,17 +471,23 @@ export function Chat({
         }
         confirm = preview.confirm
       }
-      const target = await ask(base + "/ask", { ...req, confirm }, progress.update)
+      target = await ask(base + "/ask", { ...req, confirm }, progress.update, progress.controller)
       if (draft && scroll.current[key] !== undefined) scroll.current[target.tab] = scroll.current[key]
-      setInputs((s) => ({ ...s, [target.tab]: fresh(req.scope) }))
       await refresh(target)
+      const { tab } = target
+      setInputs((s) => ({ ...s, [tab]: fresh(req.scope) }))
       setReply(target)
+    } catch (e) {
+      const partial = !target && progress.partial()
+      if (partial) patch({ interrupted: { ...partial, owner } })
+      if (target || !signal.aborted) throw e
+      if (!partial) report("回答を中止しました。")
     } finally {
       setSending(undefined)
     }
   }
   function prepare(check = false) {
-    if (!origin) return
+    if (!origin || busy) return
     const q = input.text.trim()
     if (!q) {
       question.current?.focus()
@@ -591,10 +510,11 @@ export function Chat({
       refs: input.refs,
       omit: input.omit,
     }
-    void run(async () => {
-      if (check) setReview({ owner, plan: await api<Plan>(base + "/preview", req), req })
-      else await send(req)
-    })
+    if (check) {
+      void run(async () => {
+        setReview({ owner, plan: await api<Plan>(base + "/preview", req), req })
+      })
+    } else void run(() => send(req), "send")
   }
   function reference(m: Message) {
     return (
@@ -609,19 +529,21 @@ export function Chat({
   }
   function renderMessage(m: Message, index: number) {
     const isUser = m.role === "user"
+    const onContextMenu = (event: React.MouseEvent<HTMLElement>) => {
+      if (working) return
+      const text = branchSelection(event)
+      if (text) newBranch(m, text)
+    }
     const siblings = current!.messages.filter((n) => n.parent === m.id)
     const child = path[index + 1],
       selected = siblings.indexOf(child)
     const choose = (i: number) => select(current!, siblings[i].tab, false, siblings[i].id)
     const refs = (m.trace.refs || []).map((k) => byId.get(k)).filter((v): v is Message => !!v)
-    const sources = m.trace.sources || []
-    const visible =
-      sources.length <= 8 ? sources : sources.filter((s) => m.trace.cited?.includes(s.p))
     const actions = (
       <div className="msg-actions">
         <button
           className="fork"
-          disabled={busy}
+          disabled={working}
           title={isUser ? "この質問から分岐" : "この回答から分岐"}
           onClick={() => newBranch(m)}
         >
@@ -642,17 +564,7 @@ export function Chat({
         </button>
         {!isUser && (
           <>
-            <button
-              title="回答をコピー"
-              onClick={() =>
-                navigator.clipboard.writeText(m.text).then(
-                  () => report("コピーしました"),
-                  () => report("本文を選択してコピーしてください"),
-                )
-              }
-            >
-              <Copy />
-            </button>
+            <CopyAnswer text={m.text} report={report} />
             <button
               className="audit"
               onClick={() => {
@@ -672,7 +584,7 @@ export function Chat({
           <>
             <div className="user-message">
               {actions}
-              <p>{m.text}</p>
+              <p onContextMenu={onContextMenu}>{m.text}</p>
             </div>
             {refs.map(reference)}
           </>
@@ -680,36 +592,10 @@ export function Chat({
           <div className="answer">
             <div className="answer-label">
               <Sparkles />
-              アシスタント<span className="badge">{modelLabel(m.trace)}</span>
+              {m.trace.mode === "mock" ? "模擬回答" : "アシスタント"}
             </div>
-            <AnswerBody id={id} text={m.text} trace={m.trace} toSource={toSource} />
-            <Coverage sources={sources} label={m.trace.mode === "live" ? "AIに提供" : "模擬入力"} />
-            {!!m.trace.sourceReads?.length && m.trace.fileAccess && (
-              <small className="coverage">{formatNames[m.trace.fileAccess.format]} の原文を参照</small>
-            )}
-            {m.trace.notes?.map((note) => (
-              <small className="coverage" key={note}>
-                {note}
-              </small>
-            ))}
-            {!m.trace.cited?.length && (
-              <small className="coverage">回答中の出典位置は特定できません。</small>
-            )}
-            <div className="source-row">
-              {!!visible.length && (m.trace.cited?.length ? "出典・関連" : "参照")}
-              {visible.map((s, i) => (
-                <button
-                  key={i}
-                  className={"ref" + (!s.snippet && m.trace.cited?.includes(s.p) ? " cited" : "")}
-                  onClick={() => toSource(s)}
-                  title={s.text || "原文へ移動"}
-                >
-                  p.{s.p}
-                  {s.snippet ? " 検索抜粋" : s.kind === "rect" ? " 範囲" : s.kind === "text" ? " 選択" : ""}
-                  <ArrowUpRight />
-                </button>
-              ))}
-            </div>
+            <AnswerBody id={id} text={m.text} trace={m.trace} toSource={toSource} onContextMenu={onContextMenu} />
+            <Calculations runs={m.trace.calculations} />
             {actions}
           </div>
         )}
@@ -749,38 +635,30 @@ export function Chat({
   const itemList = (ids: string[]) =>
     ids.map((k) => byId.get(k)).map((m) => (m ? reference(m) : null))
   return (
-    <aside className="chat">
-      <div
-        id="splitter"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="会話ペインの幅"
-        tabIndex={0}
-        onPointerDown={(e) => {
-          e.preventDefault()
-          resizeStart.current = { x: e.clientX, width: e.currentTarget.parentElement!.offsetWidth }
-          e.currentTarget.setPointerCapture(e.pointerId)
-        }}
-        onPointerMove={(e) => {
-          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
-          const { x, width } = resizeStart.current
-          update(width + x - e.clientX)
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowLeft" || e.key === "ArrowRight")
-            update(e.currentTarget.parentElement!.offsetWidth + (e.key === "ArrowLeft" ? 24 : -24))
-        }}
-      />
+    <Sidebar
+      as="aside"
+      className="chat"
+      gripId="splitter"
+      label="会話ペインの幅"
+      width={width}
+      save={update}
+    >
       <div className="panelhead">
         <MessageSquare />
         会話
-        <button className="badge ellipsis" title="モデルとプロジェクトの設定" onClick={settings}>
-          {live && config.provider === "codex" && "Codex · "}
-          {live ? modelLabel(config) : "模擬回答"}
-        </button>
+        <ChatModel live={live} setLive={setLive} codex={codex} settings={settings} />
         <Icon name={X} id="close" title="会話ペインを閉じる" action={close} />
       </div>
-      {current && <Tabs key={current.id} thread={current} onSelect={(t) => select(current, t.id)} />}
+      {current && (
+        <BranchTabs
+          key={current.id}
+          thread={current.id}
+          items={current.tabs}
+          active={current.active}
+          status={(t) => sending?.owner === t.id ? "sending" : undefined}
+          onSelect={(t) => select(current, t.id)}
+        />
+      )}
       <div
         className="feed"
         id="feed"
@@ -789,10 +667,12 @@ export function Chat({
         aria-label="現在の会話"
         onLoadCapture={follow}
       >
-        {origin && <CitationPreview id={id} origin={origin} locate={locate} />}
+        {origin && (!draft || !!origin.boxes.length) && (
+          <CitationPreview id={id} origin={origin} locate={locate} />
+        )}
         {current ? (
           path.map(renderMessage)
-        ) : !pending && (
+        ) : !pending && !interrupted && (
           <div className="empty-chat">
             <Sparkles />
             <h3>新しい会話</h3>
@@ -801,7 +681,15 @@ export function Chat({
             </p>
           </div>
         )}
-        {pending && <PendingAnswer id={id} pending={pending} follow={follow} />}
+        {pending ? (
+          <PendingAnswer pending={pending} follow={follow} />
+        ) : interrupted && (
+          <InterruptedAnswer
+            reply={interrupted}
+            report={report}
+            dismiss={() => patch({ interrupted: undefined })}
+          />
+        )}
       </div>
       {sending && !pending && (
         <div role="status" className="waiting">
@@ -884,9 +772,36 @@ export function Chat({
           <div className="field">
             {(draft || !tab?.label) && (
               <div className="branch-bar">
-                <span>{draft ? "新しい会話　·　" + pageLabel(origin) : "この発言から分岐"}</span>
+                {draft ? (
+                  <>
+                    <span>新しい会話</span>
+                    <select
+                      aria-label="会話の起点"
+                      value={origin.type}
+                      disabled={!!pending}
+                      onChange={(e) => {
+                        const next = e.target.value
+                        if (next === "page") changeOrigin({ type: "page", p: page, boxes: [] })
+                        else if (next === "doc") changeOrigin({ type: "doc", boxes: [] })
+                        else if (draft.selection) changeOrigin(draft.selection)
+                        if (input.scope === "selection" || (input.scope === "page" && next === "doc"))
+                          patch({ reset: undefined })
+                      }}
+                    >
+                      <option value="page">このページ（p.{page}）</option>
+                      <option value="doc">文書全体</option>
+                      {draft.selection && (
+                        <option value={draft.selection.type}>
+                          {labels[draft.selection.type]}（{pageLabel(draft.selection)}）
+                        </option>
+                      )}
+                    </select>
+                  </>
+                ) : (
+                  <span>この発言から分岐</span>
+                )}
                 {(thread || !draft) && (
-                  <Icon name={X} id="cancel" title="取り消す" action={cancelBranch} />
+                  <Icon name={X} id="cancel" title="取り消す" disabled={working || !!pending} action={cancelBranch} />
                 )}
               </div>
             )}
@@ -909,7 +824,7 @@ export function Chat({
               aria-label="質問を入力"
               placeholder="質問を入力…"
               value={inputText}
-              disabled={!!sending}
+              disabled={!!pending}
               onChange={(e) => patch({ text: e.target.value })}
               onKeyDown={(e) => {
                 if (
@@ -944,9 +859,27 @@ export function Chat({
                 )}
                 {origin.boxes.length > 0 && <option value="selection">{scopes.selection}</option>}
               </select>
-              <button type="submit" title="送信" id="send" className="primary" disabled={busy}>
-                <ArrowUp />
-              </button>
+              {pending?.live ? (
+                <button
+                  key="stop"
+                  type="button"
+                  id="stop"
+                  className="primary"
+                  title="回答を中止"
+                  aria-label="回答を中止"
+                  onClick={(e) => {
+                    // Aborting can restore the submit button before click dispatch ends.
+                    e.preventDefault()
+                    pending.controller.stop()
+                  }}
+                >
+                  <Square fill="currentColor" />
+                </button>
+              ) : (
+                <button type="submit" title="送信" id="send" className="primary" disabled={busy}>
+                  <ArrowUp />
+                </button>
+              )}
             </div>
           </div>
         </form>
@@ -1017,30 +950,43 @@ export function Chat({
       )}
       {panel === "audit" && audit && (
         <Modal title="この回答の参照内容" close={() => setPanel(undefined)}>
+          <h4>送信時の設定と参照範囲</h4>
           <small>
             {modelLabel(audit.trace)}　{audit.trace.scope === "search" && audit.trace.fileAccess
               ? fileSearch(audit.trace.fileAccess.format)
               : audit.trace.scope && scopes[audit.trace.scope]}
           </small>
           <div className="endpoint">{audit.trace.destination}</div>
+          {audit.trace.notes?.map((note) => (
+            <small className="coverage" key={note}>{note}</small>
+          ))}
           <h4>文書の参照箇所</h4>
           {audit.trace.viewer && (
-            <small>
+            <small className="coverage">
               会話開始時は p.{audit.trace.viewer.current} を表示
               {!!audit.trace.viewer.pages.length && `　補足 p.${pageRanges(audit.trace.viewer.pages)}`}
             </small>
           )}
           {!!audit.trace.sourceReads?.length && audit.trace.fileAccess && (
-            <small>{formatNames[audit.trace.fileAccess.format]} の原文を {audit.trace.sourceReads.length} 回取得</small>
+            <small className="coverage">
+              {formatNames[audit.trace.fileAccess.format]} の原文を {audit.trace.sourceReads.length} 回取得
+            </small>
           )}
-          <Coverage sources={audit.trace.sources || []} label="参照ページ" />
+          <Coverage
+            sources={audit.trace.sources || []}
+            label={audit.trace.mode === "mock" ? "模擬入力" : "AIに提供"}
+          />
           {!!audit.trace.additional?.length && (
             <Coverage sources={audit.trace.additional} label="うち Codex が追加取得" />
           )}
+          {!audit.trace.cited?.length && (
+            <small className="coverage">回答中の出典位置は特定できません。</small>
+          )}
           {audit.trace.sources?.map((s, i) => (
             <button
-              className="ref"
+              className={"ref" + (!s.snippet && audit.trace.cited?.includes(s.p) ? " cited" : "")}
               key={i}
+              title={s.text || "原文へ移動"}
               onClick={() => {
                 setPanel(undefined)
                 toSource(s)
@@ -1079,9 +1025,9 @@ export function Chat({
             if (!busy) setReview(undefined)
           }}
           busy={busy}
-          send={() => run(() => send(review.req, review.plan))}
+          send={() => run(() => send(review.req, review.plan), "send")}
         />
       )}
-    </aside>
+    </Sidebar>
   )
 }

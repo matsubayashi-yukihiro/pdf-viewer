@@ -108,7 +108,7 @@ def suggestion(text, extension):
     return stem
 
 
-def suggest(doc, req):
+def checked_config(req):
     config = llm.config()
     # Only send to the connection shown in the dialog. Codex rechecks the
     # user's selected model and effort in its signed-in session.
@@ -123,6 +123,11 @@ def suggest(doc, req):
         raise HTTPException(
             409, "接続設定が変わったため送信を止めました。画面を再読み込みしてください。"
         )
+    return config
+
+
+def suggest(doc, req):
+    config = checked_config(req)
     with st.db() as con:
         d = st.document(con, doc)
         count = min(2, d["total"])

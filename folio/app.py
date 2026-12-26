@@ -10,14 +10,15 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import codex, llm, naming
+from . import APP_NAME, catalog, codex, directories, library_chat, llm, naming
 from . import storage as st
+from .calculations import save_plots
 from .context import Question, freeze, lineage, plan, resolve
 from .storage import db, document, encode, one
 
@@ -43,6 +44,7 @@ async def lifespan(app):
     st.upgrade_html()
     app.state.previews = OrderedDict()
     app.state.preview_lock = threading.Lock()
+    app.state.streams = {}
     jobs = app.state.jobs = queue.Queue()
     stop = threading.Event()
     with db() as con:
@@ -52,15 +54,23 @@ async def lifespan(app):
             jobs.put(d[0])
     thread = threading.Thread(target=worker, args=(jobs, stop), daemon=True)
     thread.start()
+    sync = app.state.directories = directories.Worker(jobs)
+    sync.start()
     try:
         yield
     finally:
+        sync.close()
         stop.set()
         jobs.put(None)
         thread.join(timeout=5)
 
 
-app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(
+    title=APP_NAME, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+)
+app.include_router(catalog.router)
+app.include_router(directories.router)
+app.include_router(library_chat.router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
 
 
@@ -76,7 +86,8 @@ async def local_only(request: Request, call_next):
     resp.headers["Content-Security-Policy"] = (
         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; "
         "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; "
-        "connect-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+        "connect-src 'self' blob:; media-src 'none'; object-src 'none'; "
+        "frame-ancestors 'none'; base-uri 'none'"
     )
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["X-Content-Type-Options"] = "nosniff"
@@ -88,17 +99,32 @@ async def local_only(request: Request, call_next):
 @app.get("/api/library")
 def library():
     with db() as con:
+        # Bootstrap only recent files. The client looks up any older open tabs by ID.
         docs = [
             st.describe(r)
-            for r in con.execute("SELECT id,name,total,project FROM documents ORDER BY opened DESC")
+            for r in con.execute(
+                f"SELECT {catalog.COLUMNS} FROM documents WHERE {catalog.ACTIVE} ORDER BY opened DESC,id LIMIT 50"
+            )
         ]
+        folders = catalog.folders(con)
+        archive = con.execute("SELECT count(*) FROM sync_archive").fetchone()[0]
+        count = con.execute("SELECT count(*) FROM documents").fetchone()[0] - archive
+        version = catalog.version(con)
         projects = [
             r[0]
             for r in con.execute(
                 "SELECT project FROM documents WHERE project!='' UNION SELECT project FROM memories"
             )
         ]
-    return dict(docs=docs, projects=projects, config=llm.config())
+    return dict(
+        docs=docs,
+        projects=projects,
+        config=llm.config(),
+        folders=folders,
+        count=count,
+        archive=archive,
+        version=version,
+    )
 
 
 @app.post("/api/codex/models")
@@ -113,8 +139,13 @@ def codex_models():
 
 
 @app.post("/api/import")
-def upload(file: UploadFile = File(...)):
-    d = st.import_document(file.file, file.filename or "document.pdf")
+def upload(file: UploadFile = File(...), folder: str = Form(""), directory: str = Form("")):
+    d = st.import_document(
+        file.file,
+        file.filename or "document.pdf",
+        destination=folder or None,
+        subfolders=catalog.parts(directory) if directory else (),
+    )
     app.state.jobs.put(d["id"])
     return d
 
@@ -138,6 +169,8 @@ def memory_rows(con, project):
 
 @app.get("/api/docs/{doc}")
 def read(doc: str):
+    if st.upgrade_markdown(doc):
+        app.state.jobs.put(doc)
     with db() as con:
         d = document(con, doc)
         return dict(
@@ -162,6 +195,8 @@ def sections(doc: str):
 
 @app.get("/api/docs/{doc}/file")
 def pdf_file(doc: str):
+    if st.upgrade_markdown(doc):
+        app.state.jobs.put(doc)
     with db() as con:
         document(con, doc)
     return FileResponse(
@@ -203,6 +238,13 @@ def rename(doc: str, body: Rename):
         name = naming.filename(body.stem, d["extension"])
         con.execute("UPDATE documents SET name=? WHERE id=?", (name, doc))
     return {"name": name}
+
+
+@app.get("/api/plots/{key}")
+def plot(key: str):
+    with db() as con:
+        png = one(con, "SELECT png FROM plots WHERE id=?", key)["png"]
+    return Response(png, media_type="image/png")
 
 
 @app.get("/api/docs/{doc}/image/{p}")
@@ -372,15 +414,46 @@ def ask(doc: str, req: Question, request: Request):
             )
     # Check the preview before opening the stream so conflicts still return HTTP 409.
     if req.mode == "live" and request.headers.get("accept") == "application/x-ndjson":
-        return StreamingResponse(
-            stream_answer(doc, req, body),
-            media_type="application/x-ndjson",
-            headers={"X-Accel-Buffering": "no"},
+        return answer_stream(
+            lambda emit: llm.complete(body, emit),
+            lambda result: save_answer(doc, req, body, *result),
         )
     return save_answer(doc, req, body, *llm.complete(body))
 
 
-async def stream_answer(doc, req, body):
+@app.post("/api/library/ask")
+def ask_library(req: library_chat.Question, request: Request):
+    prepared = library_chat.prepare(req)
+
+    def run(emit):
+        return library_chat.run(req, prepared, emit)
+
+    def save(result):
+        return library_chat.save(req, prepared, result, app.state.jobs)
+
+    if request.headers.get("accept") == "application/x-ndjson":
+        return answer_stream(run, save)
+    return save(run(lambda *_: None))
+
+
+def answer_stream(run, save):
+    key = uid()
+    return StreamingResponse(
+        stream_result(key, run, save),
+        media_type="application/x-ndjson",
+        headers={"X-Accel-Buffering": "no", "X-Folio-Stream": key},
+    )
+
+
+@app.post("/api/streams/{key}/cancel")
+async def cancel_stream(key: str):
+    # A browser can keep a connection open after aborting fetch. Cancel the
+    # generating task on the ASGI loop, leaving already finished turns intact.
+    task = app.state.streams.get(key)
+    return {"cancelled": task.cancel() if task else False}
+
+
+async def stream_result(key, run, save):
     # Both providers run synchronously in a worker. Keep the ASGI loop free to
     # flush deltas and handle other documents while inference is in progress.
     loop = asyncio.get_running_loop()
@@ -392,20 +465,25 @@ async def stream_answer(doc, req, body):
             raise asyncio.CancelledError
         loop.call_soon_threadsafe(events.put_nowait, {"type": kind, "text": text})
 
-    task = asyncio.create_task(asyncio.to_thread(llm.complete, body, emit))
+    task = asyncio.create_task(asyncio.to_thread(run, emit))
+    app.state.streams[key] = task
     task.add_done_callback(lambda _: events.put_nowait(None))
     try:
         while (event := await events.get()) is not None:
             yield encode(event) + "\n"
-        answer, model = await task
-        target = await asyncio.to_thread(save_answer, doc, req, body, answer, model)
+        if task.cancelled():
+            yield encode({"type": "cancelled"}) + "\n"
+            return
+        result = await task
+        target = await asyncio.to_thread(save, result)
         yield encode({"type": "done", "target": target}) + "\n"
     except HTTPException as exc:
         yield encode({"type": "error", "text": exc.detail}) + "\n"
     except Exception:
-        logging.exception("Answer stream failed for %s", doc)
+        logging.exception("Answer stream failed")
         yield encode({"type": "error", "text": "回答の取得または保存に失敗しました。"}) + "\n"
     finally:
+        app.state.streams.pop(key, None)
         closed.set()
         task.cancel()
 
@@ -425,6 +503,7 @@ def save_answer(doc, req, body, answer, model):
                 (thread, doc, encode(body["origin"]), req.q, tab, time.time()),
             )
         user, reply = uid(), uid()
+        save_plots(con, body)
         con.executemany(
             """INSERT INTO messages(id,thread,parent,role,text,trace,tab)
                            VALUES(?,?,?,?,?,?,?)""",

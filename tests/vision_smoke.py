@@ -1,4 +1,4 @@
-"""Optional live image check via Folio and vision_server.py. Uses generated scans only."""
+"""Optional live image check via llm-doc-viewer and vision_server.py. Uses generated scans only."""
 
 import os
 import tempfile

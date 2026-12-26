@@ -1,5 +1,5 @@
 [project]
-name = "folio-local"
+name = "llm-doc-viewer"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
@@ -10,6 +10,11 @@ dependencies = [
     "pymupdf>=1.26.7,<2",
     "python-multipart>=0.0.22",
     "markdown-it-py>=4,<5",
+    "numpy>=2,<3",
+    "scipy>=1.14,<2",
+    "sympy>=1.13,<2",
+    "matplotlib>=3.9,<4",
+    "pillow>=11,<13",
 ]
 [dependency-groups]
 dev = ["pytest>=8,<10"]
