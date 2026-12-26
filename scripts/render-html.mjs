@@ -1,9 +1,7 @@
 // Print a single, isolated document. Only the initial HTML and data URLs are
 // available to Chromium. No file:// origin, network, or document scripts.
-import { existsSync, readFileSync } from "node:fs"
-import { homedir } from "node:os"
-import { join } from "node:path"
-import { chromium } from "playwright"
+import { readFileSync } from "node:fs"
+import { launchChromium } from "./chromium.mjs"
 
 const html = readFileSync(0, "utf8")
 const latinModern = readFileSync(
@@ -27,32 +25,10 @@ const policy = [
   "form-action 'none'",
 ].join("; ")
 
-async function launch() {
-  const options = {
-    chromiumSandbox: true,
-    args: ["--dns-prefetch-disable", "--host-resolver-rules=MAP * ~NOTFOUND"],
-  }
-  try {
-    return await chromium.launch(options)
-  } catch (error) {
-    // On minimal WSL installations the shared libraries for Playwright may
-    // only be installed alongside Markdown Preview Enhanced's local Chrome.
-    const libs = join(
-      homedir(),
-      ".local/opt/markdown-preview-enhanced-chrome/usr/lib/x86_64-linux-gnu",
-    )
-    if (!String(error).includes("shared libraries") || !existsSync(libs)) throw error
-    return chromium.launch({
-      ...options,
-      env: {
-        ...process.env,
-        LD_LIBRARY_PATH: [process.env.LD_LIBRARY_PATH, libs].filter(Boolean).join(":"),
-      },
-    })
-  }
-}
-
-const browser = await launch().catch(() => process.exit(2))
+const browser = await launchChromium({
+  chromiumSandbox: true,
+  args: ["--dns-prefetch-disable", "--host-resolver-rules=MAP * ~NOTFOUND"],
+}).catch(() => process.exit(2))
 try {
   const context = await browser.newContext({
     javaScriptEnabled: false,
@@ -157,7 +133,90 @@ try {
     return true
   }, css)
   if (!valid) process.exitCode = 3
-  else {
+  else if (process.argv[3] === "--read") {
+    // Preserve semantic markup, not raw attributes, scripts or embedded asset data.
+    // Visibility is evaluated in the same isolated print environment as the viewer.
+    const source = await page.evaluate(() => {
+      const skip = new Set([
+        "script", "style", "link", "template", "noscript", "iframe", "object", "embed",
+        "annotation", "annotation-xml", "input", "textarea", "select",
+      ])
+      const blocks = new Set([
+        "article", "section", "div", "p", "li", "ul", "ol", "blockquote", "figure",
+        "figcaption", "tr", "table", "pre", "h1", "h2", "h3", "h4", "h5", "h6",
+      ])
+      const inline = new Set(["code", "sub", "sup", "td", "th", "caption", "em", "strong"])
+      function read(node) {
+        if (node.nodeType === Node.TEXT_NODE) return node.data
+        if (node.nodeType !== Node.ELEMENT_NODE || skip.has(node.localName) || node.hidden) return ""
+        const tag = node.localName
+        if (getComputedStyle(node).display !== "contents" &&
+            !node.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return ""
+        if (tag === "br") return "\n"
+        if (tag === "img") return "〔" + (node.alt || "画像") + "〕"
+        if (tag === "math") {
+          const tex = node.querySelector('annotation[encoding="application/x-tex"]')
+          if (tex?.textContent.trim()) return "$" + tex.textContent.trim() + "$"
+        }
+        const content = Array.from(node.childNodes, read).join("")
+        if (!content.trim()) return content
+        if (tag === "div" || tag === "section" || tag === "article") return content + "\n"
+        if (blocks.has(tag) || inline.has(tag) || node.namespaceURI?.endsWith("/MathML"))
+          return "<" + tag + ">" + content + "</" + tag + ">" + (blocks.has(tag) ? "\n" : "")
+        return content
+      }
+      return read(document.body).trim()
+    })
+    process.stdout.write(JSON.stringify(source))
+  } else {
+    // Only the disposable index copy gets links. Chromium resolves each
+    // destination after pagination, including page breaks and print CSS.
+    if (process.argv[3] === "--structure") {
+      const entries = await page.evaluate(() => {
+        const links = document.createElement("div")
+        links.style.cssText = "position:absolute; left:1px; top:1px"
+        const entries = []
+        const visible = (el) =>
+          el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
+          el.getClientRects().length > 0
+        const tex = (el) =>
+          el.querySelector('annotation[encoding="application/x-tex"]')?.textContent.trim()
+        for (const el of document.querySelectorAll("math, tr")) {
+          if (!visible(el)) continue
+          let data
+          if (el.localName === "math") {
+            const latex = tex(el)
+            if (!latex) continue
+            data = { latex, display: el.getAttribute("display") === "block" }
+          } else {
+            const cells = Array.from(el.cells, (cell) => {
+              if (!visible(cell)) return ""
+              // Keep cell boundaries and inline formulae in their source order.
+              const read = (node) => {
+                if (node.nodeType === Node.TEXT_NODE) return node.data
+                if (node.nodeType !== Node.ELEMENT_NODE || !visible(node)) return ""
+                if (node.localName === "math" && tex(node)) return "$" + tex(node) + "$"
+                if (node.localName === "br") return " "
+                return Array.from(node.childNodes, read).join("")
+              }
+              return read(cell).trim().replace(/\s+/g, " ")
+            })
+            data = { cells, table: el.closest("table")?.rows[0] === el }
+          }
+          if (!el.id) el.id = "folio-" + crypto.randomUUID()
+          if (document.getElementById(el.id) !== el) continue
+          const link = document.createElement("a")
+          link.href = "#" + encodeURIComponent(el.id)
+          link.style.cssText =
+            "display:block; position:absolute; left:1px; top:1px; width:2px; height:2px; background:black"
+          links.append(link)
+          entries.push({ id: el.id, ...data })
+        }
+        document.body.append(links)
+        return entries
+      })
+      process.stdout.write(JSON.stringify(entries))
+    }
     await page.pdf({
       path: process.argv[2],
       format: "A4",

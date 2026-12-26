@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 226" fill="#252d39" font-size="16">
+  <title>低遅延モードと省電力モードの比較</title>
+  <text x="12" y="26" font-weight="bold">音声の遅れ</text>
+  <text x="348" y="26" text-anchor="end" fill="#606975">低遅延で約160 ms短縮</text>
+  <text x="12" y="60">低遅延</text>
+  <text x="12" y="92">省電力</text>
+  <rect x="76" y="46" width="36" height="16" rx="4" fill="#2565bd"/>
+  <rect x="76" y="78" width="180" height="16" rx="4" fill="#118273"/>
+  <g text-anchor="end">
+    <text x="348" y="60">約40 ms</text>
+    <text x="348" y="92">約200 ms</text>
+  </g>
+  <path d="M12 113 H348" stroke="#e0e3e7"/>
+  <text x="12" y="139" font-weight="bold">連続再生時間</text>
+  <text x="348" y="139" text-anchor="end" fill="#606975">省電力で約27時間延長</text>
+  <text x="12" y="173">低遅延</text>
+  <text x="12" y="205">省電力</text>
+  <rect x="76" y="159" width="72" height="16" rx="4" fill="#2565bd"/>
+  <rect x="76" y="191" width="180" height="16" rx="4" fill="#118273"/>
+  <g text-anchor="end">
+    <text x="348" y="173">約18時間</text>
+    <text x="348" y="205">約45時間</text>
+  </g>
+</svg>

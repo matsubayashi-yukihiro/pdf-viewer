@@ -1,8 +1,8 @@
 // Export just the prototype's original pages, with selectable text and vector figures.
-import { chromium } from "playwright"
+import { launchChromium } from "./chromium.mjs"
 import { pathToFileURL } from "node:url"
 import { resolve } from "node:path"
-const browser = await chromium.launch()
+const browser = await launchChromium()
 try {
   const page = await browser.newPage({ offline: true, locale: "ja-JP" })
   await page.goto(pathToFileURL(resolve("prototype.html")).href)

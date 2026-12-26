@@ -1,0 +1,22 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Folio: 状態を確認",
+      "type": "process",
+      "command": "${workspaceFolder}/start.sh",
+      "args": ["--status"],
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Folio: 起動・再起動",
+      "type": "process",
+      "command": "${workspaceFolder}/start.sh",
+      "args": ["--restart"],
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true, "focus": true }
+    }
+  ]
+}

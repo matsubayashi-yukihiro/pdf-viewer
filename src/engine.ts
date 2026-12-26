@@ -59,8 +59,8 @@ export class Engine {
   private draft?: Origin
   private selection?: Origin
   private destination?: Origin
+  private pendingJump?: Origin
   private flashTimer = 0
-  private history: Position[] = []
   private saved?: Position
   private initialized = false
   private oldWidth = 0
@@ -72,6 +72,7 @@ export class Engine {
     doc: string,
     start: Position | undefined,
     private events: Events,
+    private history: Position[],
   ) {
     const eventBus = this.bus
     const signal = this.controller.signal
@@ -104,6 +105,10 @@ export class Engine {
       this.oldWidth = panel.clientWidth
       this.oldHeight = panel.clientHeight
       if (start) this.restore(start)
+      if (this.pendingJump) {
+        this.go(this.pendingJump)
+        this.pendingJump = undefined
+      }
       this.capture()
       this.events.ready()
       this.draw()
@@ -147,11 +152,13 @@ export class Engine {
       useWorkerFetch: true,
       enableXfa: false,
     })
-    this.task.onPassword = () => {
-      events.error("パスワード保護されたPDFは開けません。")
-    }
     this.task.promise
       .then(async (file) => {
+        if (signal.aborted) return
+        // PDFViewer starts its own first-page request in setDocument. If the
+        // tab closes mid-request it can reject the *next* pages promise after
+        // reset. Resolve the cached page here, while cancellation is ours.
+        await file.getPage(1)
         if (signal.aborted) return
         this.links.setDocument(file)
         this.viewer.setDocument(file)
@@ -171,7 +178,12 @@ export class Engine {
         if (!signal.aborted) events.outline(list)
       })
       .catch((err) => {
-        if (!signal.aborted) events.error("文書を表示できません。" + String(err))
+        if (signal.aborted) return
+        events.error(
+          err.name === "PasswordException"
+            ? "パスワード保護されたPDFは開けません。"
+            : "文書を表示できません。" + String(err),
+        )
       })
   }
   destroy() {
@@ -183,13 +195,16 @@ export class Engine {
     clearTimeout(this.flashTimer)
     cancelAnimationFrame(this.frame)
     this.viewer.setDocument(null as never)
-    void this.task.destroy()
+    // Terminating PDF.js during its initial handshake throws inside the worker.
+    // The abort signal above already prevents a late load from touching the UI.
+    const release = () => this.task.destroy()
+    void this.task.promise.then(release, release)
   }
   page(n: number) {
     return this.viewer.getPageView(n - 1)
   }
   position(): Position | undefined {
-    if (!this.initialized) return
+    if (!this.initialized || !this.panel.clientWidth) return
     const page = this.viewer.currentPageNumber,
       v = this.page(page)
     const a = this.panel.getBoundingClientRect(),
@@ -244,6 +259,7 @@ export class Engine {
     }
   }
   back() {
+    if (!this.initialized) return
     const point = this.history.pop()
     if (point) this.restore(point)
     this.events.back(this.history.at(-1)?.page || 0)
@@ -263,6 +279,11 @@ export class Engine {
   }
   go(o: Origin) {
     if (!o.p) return
+    // The chat is available immediately when revisiting a tab, before PDF.js is ready.
+    if (!this.initialized) {
+      this.pendingJump = o
+      return
+    }
     const b = o.boxes[0]
     if (!b) {
       this.goPage(o.p)

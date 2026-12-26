@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import {
   ArrowUp,
   ArrowUpRight,
@@ -11,6 +11,7 @@ import {
   FileText,
   GitBranch,
   Link2,
+  LoaderCircle,
   MessageSquare,
   Paperclip,
   Quote,
@@ -18,18 +19,20 @@ import {
   Sparkles,
   X,
 } from "lucide-react"
-import Markdown from "react-markdown"
-import remarkMath from "remark-math"
-import remarkGfm from "remark-gfm"
-import rehypeKatex from "rehype-katex"
 import {
   api,
+  ask,
   ancestors,
+  type AnswerUpdate,
   imageUrl,
   labels,
   modelLabel,
   pageLabel,
+  fileSearch,
+  formatNames,
   scopes,
+  SectionChoice,
+  type Section,
   tabLabel,
   type Data,
   type Config,
@@ -44,15 +47,29 @@ import {
   type Source,
 } from "./api"
 import { Modal, Icon } from "./ui"
+import { AnswerBody } from "./AnswerBody"
+import { Coverage, pageRanges, SectionPicker } from "./Reading"
+import type { Activity } from "./DocumentTabs"
+import { moved, savedIds, TabStrip } from "./TabStrip"
 
-type Input = { text: string; scope: Scope; refs: string[]; omit: string[] }
-const fresh = (): Input => ({ text: "", scope: "all", refs: [], omit: [] })
+type Input = {
+  text: string
+  scope: Scope
+  section?: Section
+  reset?: boolean
+  refs: string[]
+  omit: string[]
+}
+const fresh = (scope: Scope = "all"): Input => ({ text: "", scope, refs: [], omit: [] })
 const originIcons = { doc: BookOpen, page: FileText, text: Quote, rect: Scan }
-export type Draft = { origin: Origin; prompt: string }
+export type Draft = { id: number; origin: Origin; prompt: string }
 type Props = {
   data: Data
+  page: number
   thread?: Thread
   draft?: Draft
+  active: boolean
+  onActivity: (id: string, value?: Activity) => void
   hidden: boolean
   config: Config
   live: boolean
@@ -67,70 +84,92 @@ type Props = {
   focus?: { id: string }
 }
 
-function Tabs({ thread, onSelect }: { thread: Thread; onSelect: (tab: Tab) => void }) {
-  const list = useRef<HTMLDivElement>(null)
-  const [overflow, setOverflow] = useState(false)
-  useLayoutEffect(() => {
-    const el = list.current!
-    const fit = () => {
-      const strip = el.parentElement!
-      const last = el.lastElementChild as HTMLElement
-      setOverflow(last.offsetLeft + last.offsetWidth > strip.clientWidth - 24)
-      const active = el.querySelector<HTMLElement>('[aria-selected="true"]')
-      if (active) {
-        const left = active.offsetLeft,
-          right = left + active.offsetWidth
-        if (left < el.scrollLeft) el.scrollLeft = left
-        else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth
+// Keep receiving while the tab is hidden. Only the provisional answer needs
+// to re-render as text arrives, even in a conversation with a long history.
+function pendingAnswer(owner: string, req: Ask, model: string) {
+  let state = { status: "送信内容を準備しています…", text: "" }
+  let timer: number | undefined
+  const listeners = new Set<() => void>()
+  return {
+    owner,
+    question: req.q,
+    model,
+    read: () => state,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    update(event: AnswerUpdate) {
+      if (event.type === "status") state = { ...state, status: event.text }
+      else {
+        const text = event.type === "delta" ? state.text + event.text : event.text
+        state = { text, status: "回答を生成しています…" }
       }
-    }
-    const ob = new ResizeObserver(fit)
-    ob.observe(el)
-    fit()
-    return () => ob.disconnect()
-  }, [thread, overflow])
+      // Coalesce small deltas before parsing Markdown and math.
+      if (listeners.size && timer === undefined)
+        timer = window.setTimeout(() => {
+          timer = undefined
+          listeners.forEach((notify) => notify())
+        }, 50)
+    },
+  }
+}
+type Pending = ReturnType<typeof pendingAnswer>
+
+function PendingAnswer({ id, pending, follow }: { id: string; pending: Pending; follow: () => void }) {
+  const { status, text } = useSyncExternalStore(pending.subscribe, pending.read)
+  useLayoutEffect(follow, [pending, status, text])
   return (
-    <div className={"tab-strip" + (overflow ? " overflowing" : "")}>
-      <Icon title="左のタブを表示" name={ChevronLeft} action={() => list.current!.scrollBy(-180, 0)} />
-      <div
-        id="branchTabs"
-        role="tablist"
-        aria-label="会話の分岐"
-        ref={list}
-        onKeyDown={(e) => {
-          const tabs = thread.tabs,
-            n = tabs.length,
-            i = tabs.findIndex((b) => b.id === thread.active)
-          const index = (
-            { ArrowLeft: (i + n - 1) % n, ArrowRight: (i + 1) % n, Home: 0, End: n - 1 } as Record<
-              string,
-              number
-            >
-          )[e.key]
-          if (index === undefined) return
-          e.preventDefault()
-          onSelect(tabs[index])
-          ;(list.current!.children[index] as HTMLElement).focus()
-        }}
-      >
-        {thread.tabs.map((tab) => (
-          <button
-            key={tab.id}
-            role="tab"
-            aria-selected={tab.id === thread.active}
-            tabIndex={tab.id === thread.active ? 0 : -1}
-            aria-controls="feed"
-            title={tab.label || "未送信"}
-            onClick={() => onSelect(tab)}
-          >
-            {!!tab.number && <GitBranch />}
-            {tabLabel(tab)}
-            {!tab.label && <span className="unsent" />}
-          </button>
-        ))}
+    <div className="pending-answer">
+      <div className="user-message"><p>{pending.question}</p></div>
+      <div className="answer" aria-busy="true">
+        <div className="answer-label">
+          <Sparkles />
+          アシスタント<span className="badge">{pending.model}</span>
+        </div>
+        {text && <AnswerBody id={id} text={text} />}
+        <div role="status" className="waiting">
+          <LoaderCircle className="sending" /> {status}
+        </div>
       </div>
-      <Icon title="右のタブを表示" name={ChevronRight} action={() => list.current!.scrollBy(180, 0)} />
     </div>
+  )
+}
+
+function Tabs({ thread, onSelect }: { thread: Thread; onSelect: (tab: Tab) => void }) {
+  // Branch numbers and parent links belong to the conversation. Only the
+  // presentation order is local, and newly created branches go at the end.
+  const key = "folio-branches-" + thread.id
+  const [order, setOrder] = useState(() => savedIds(key) || [])
+  const remaining = new Map(thread.tabs.map((tab) => [tab.id, tab]))
+  const tabs: Tab[] = []
+  for (const id of order) {
+    const tab = remaining.get(id)
+    if (tab) tabs.push(tab)
+    remaining.delete(id)
+  }
+  tabs.push(...remaining.values())
+  return (
+    <TabStrip
+      id="branchTabs"
+      items={tabs}
+      active={thread.active}
+      select={onSelect}
+      title={(tab) => tab.label || "未送信"}
+      move={(from, to) => {
+        const next = moved(tabs.map((t) => t.id), from, to)
+        setOrder(next)
+        localStorage.setItem(key, JSON.stringify(next))
+      }}
+    >
+      {(tab) => (
+        <>
+          {!!tab.number && <GitBranch />}
+          {tabLabel(tab)}
+          {!tab.label && <span className="unsent" />}
+        </>
+      )}
+    </TabStrip>
   )
 }
 
@@ -200,24 +239,52 @@ function PlanDialog({
         </p>
         <h4>今回の質問</h4>
         <div>{plan.q}</div>
-        <h4>{scopes[plan.scope]}</h4>
+        <h4>
+          {plan.fileAccess && plan.scope === "search"
+            ? fileSearch(plan.fileAccess.format)
+            : scopes[plan.scope]}
+        </h4>
+        {plan.viewer && (
+          <small>
+            閲覧中の p.{plan.viewer.current} を伝えます。
+            {!!plan.viewer.pages.length && `補足する資料は p.${pageRanges(plan.viewer.pages)} です。`}
+          </small>
+        )}
+        {plan.fileAccess && !plan.sources.length ? (
+          <p>最初に文書の目次と質問の起点を渡します。Codex が開いた箇所の資料をその都度 OpenAI に送ります。</p>
+        ) : (
+          <Coverage
+            sources={plan.sources}
+            label={plan.catalog ? "最初の資料" : plan.mode === "live" ? "送信予定" : "模擬入力"}
+          />
+        )}
         {plan.notes.map((n) => (
           <small key={n}>{n}</small>
         ))}
-        {plan.sources.map((s, i) => (
-          <details key={i}>
-            <summary>
-              {pageLabel({ type: s.kind, p: s.p, boxes: s.boxes })}　
-              {s.kind === "page" ? "ページ" : labels[s.kind]}
-              {"　"}
-              {s.text?.length || 0} 文字 {s.image ? "＋ 画像" : ""}
-            </summary>
-            {s.image && (
-              <img className="full-crop" src={imageUrl(id, s.p, s.boxes[0])} alt="モデルへ送る画像" />
-            )}
-            <pre>{s.text}</pre>
+        {plan.catalog && (
+          <details>
+            <summary>Codex に渡す目次（{plan.catalog.sections.length}件）</summary>
+            {plan.catalog.sections.map((s) => (
+              <p key={s.id}>
+                p.{s.start}–{s.end}　{s.title}
+              </p>
+            ))}
           </details>
-        ))}
+        )}
+        {plan.batches.map((end, index) => {
+          const sources = plan.sources.slice(plan.batches[index - 1] || 0, end)
+          const rows = sources.map((source, i) => <SourceDetails key={i} id={id} source={source} />)
+          if (plan.batches.length === 1 && sources.length <= 8) return rows
+          return (
+            <details key={index}>
+              <summary>
+                {plan.batches.length > 1 ? "分割 " + (index + 1) : "ページ別の資料"}
+                {"　p." + pageRanges(sources.map((s) => s.p))}
+              </summary>
+              {rows}
+            </details>
+          )
+        })}
         <details>
           <summary>現在の枝の履歴（{plan.history.length}件）</summary>
           {plan.history.map((m) => (
@@ -251,10 +318,38 @@ function PlanDialog({
   )
 }
 
+function SourceDetails({ id, source: s }: { id: string; source: Source }) {
+  const [show, setShow] = useState(false)
+  return (
+    <details onToggle={(event) => setShow(event.currentTarget.open)}>
+      <summary>
+        {pageLabel({ type: s.kind, p: s.p, boxes: s.boxes })}　
+        {s.kind === "page" ? "ページ" : labels[s.kind]}
+        {s.context && (s.partial ? "（閲覧位置の抜粋）" : "（閲覧位置の補足）")}
+        {"　"}
+        {s.text?.length || 0} 文字 {s.supplement && "＋ 数式・表 "}
+        {s.image ? "＋ 画像" : ""}
+      </summary>
+      {show && (
+        <>
+          {s.image && (
+            <img className="full-crop" src={imageUrl(id, s.p, s.boxes[0])} alt="モデルへ送る画像" />
+          )}
+          <pre>{s.text}</pre>
+          {s.supplement && <pre>{s.supplement}</pre>}
+        </>
+      )}
+    </details>
+  )
+}
+
 export function Chat({
   data,
+  page,
   thread,
   draft,
+  active,
+  onActivity,
   hidden,
   config,
   live,
@@ -272,45 +367,99 @@ export function Chat({
     base = "docs/" + id
   const current = draft ? undefined : thread
   const tab = current?.tabs.find((b) => b.id === current.active)
-  const path = current && tab ? ancestors(current, tab.tip) : []
+  const path = active && current && tab ? ancestors(current, tab.tip) : []
   const origin = draft?.origin || current?.origin
   const key = tab?.id || "draft"
+  // A late preview, section choice or reply belongs to one branch or draft.
+  const owner = tab?.id ?? "draft-" + draft?.id
   const [inputs, setInputs] = useState<Record<string, Input>>({})
-  const input = inputs[key] || fresh()
+  const lastTrace = path.at(-1)?.trace
+  const fileReader = live && config.provider === "codex"
+  const defaultScope = lastTrace?.scope || (origin?.type === "doc" && !fileReader ? "all" : "search")
+  const saved = inputs[key] || fresh(defaultScope)
+  // Switching to Codex in a draft should use its file reader until the user
+  // selects a scope or a section. Keep the question and references intact.
+  const input = draft && saved.reset === undefined ? { ...saved, scope: defaultScope } : saved
   const patch = (part: Partial<Input>) =>
-    setInputs((s) => ({ ...s, [key]: { ...(s[key] || fresh()), ...part } }))
+    setInputs((s) => ({ ...s, [key]: { ...(s[key] || fresh(defaultScope)), ...part } }))
+  const [pendingChoices, setChoices] = useState<{ owner: string; message: string; sections: Section[] }>()
+  const choices = pendingChoices?.owner === owner ? pendingChoices : undefined
+  const activeTarget = !input.reset && lastTrace?.target
+  const canTarget = input.scope === "all" || input.scope === "search"
+  const range = input.section
+    ? input.section.title + "　p." + input.section.start + "–" + input.section.end
+    : activeTarget && ["sections", "pages"].includes(activeTarget.kind)
+      ? (activeTarget.label || "前回の範囲") + "　p." + pageRanges(activeTarget.pages)
+      : ""
   const [panel, setPanel] = useState<"refs" | "memory" | "audit">()
   const [audit, setAudit] = useState<Message>()
-  const [plan, setPlan] = useState<{ plan: Plan; req: Ask }>()
+  const [pendingReview, setReview] = useState<{ owner: string; plan: Plan; req: Ask }>()
+  const review = pendingReview?.owner === owner ? pendingReview : undefined
   const [busy, setBusy] = useState(false)
-  const [sending, setSending] = useState("")
+  const [sending, setSending] = useState<Pending>()
+  const pending = sending?.owner === owner ? sending : undefined
+  const inputText = pending ? "" : input.text
+  const [error, setError] = useState("")
+  const [reply, setReply] = useState<Target>()
   const [filter, setFilter] = useState("")
   const feed = useRef<HTMLDivElement>(null)
   const question = useRef<HTMLTextAreaElement>(null)
   const resizeStart = useRef({ x: 0, width: 0 })
   const scroll = useRef<Record<string, number>>({})
-  const messages = data.threads.flatMap((t) => t.messages)
-  const byId = new Map(messages.map((m) => [m.id, m]))
-  const originOf = (m: Message) => data.threads.find((t) => t.id === m.thread)!
+  const attachFeed = useCallback(
+    (el: HTMLDivElement | null) => {
+      feed.current = el
+      if (!el) return
+      const remember = () => {
+        if (!el.clientHeight) return
+        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) delete scroll.current[key]
+        else scroll.current[key] = el.scrollTop
+      }
+      el.addEventListener("scroll", remember)
+      return () => {
+        // The last scroll event may still be queued when the tab is detached.
+        remember()
+        el.removeEventListener("scroll", remember)
+        feed.current = null
+      }
+    },
+    [key],
+  )
+  const visible = active && !hidden
+  const unread = reply && (!visible || reply.tab !== tab?.id)
+  let activity: Activity | undefined
+  if (sending) activity = "sending"
+  else if (!visible && error) activity = "error"
+  else if (!visible && (review || choices)) activity = "review"
+  else if (unread) activity = "answered"
+  useEffect(() => {
+    onActivity(id, activity)
+  }, [id, activity, onActivity])
+  useEffect(() => {
+    if (reply && !unread) setReply(undefined)
+  }, [reply, unread])
   const restore = () => {
     const el = feed.current!
     el.scrollTop = scroll.current[key] ?? el.scrollHeight
   }
-  useLayoutEffect(() => {
-    if (hidden) return
-    restore()
-    if (draft || tab?.fork === tab?.tip) question.current?.focus({ preventScroll: true })
-  }, [key, hidden, tab?.tip, draft])
+  const follow = () => {
+    if (feed.current && scroll.current[key] === undefined) restore()
+  }
   useLayoutEffect(() => {
     if (!question.current) return
     const el = question.current
     el.style.height = "auto"
-    if (input.text) el.style.height = el.scrollHeight + "px"
-  }, [input.text, key, hidden])
+    if (inputText) el.style.height = el.scrollHeight + "px"
+  }, [inputText, key, hidden, active])
+  useLayoutEffect(() => {
+    if (!active || hidden) return
+    restore()
+    if ((draft || tab?.fork === tab?.tip) && !document.activeElement?.closest('[role="tablist"]'))
+      question.current?.focus({ preventScroll: true })
+  }, [key, active, hidden, tab?.tip, draft])
   useEffect(() => {
     if (!draft) return
-    setInputs((s) => ({ ...s, draft: { ...fresh(), text: draft.prompt } }))
-    question.current?.focus({ preventScroll: true })
+    setInputs((s) => ({ ...s, draft: { ...fresh(defaultScope), text: draft.prompt } }))
   }, [draft?.prompt, draft?.origin.type, draft?.origin.boxes])
   useEffect(() => {
     if (!focus) return
@@ -318,17 +467,35 @@ export function Chat({
     el?.scrollIntoView({ block: "center" })
     el?.animate([{ background: "#ffdf91" }, { background: "transparent" }], { duration: 2000 })
   }, [focus])
+  // Keep this document's inputs, scroll offsets and async work alive without
+  // mounting any of its dialogs, focus targets or messages in another tab.
+  if (!visible) return null
+
+  const messages = data.threads.flatMap((t) => t.messages)
+  const byId = new Map(messages.map((m) => [m.id, m]))
+  const originOf = (m: Message) => data.threads.find((t) => t.id === m.thread)!
   async function run(fn: () => Promise<void>) {
     if (busy) return
     setBusy(true)
+    setError("")
     try {
       await fn()
     } catch (e) {
-      setPlan(undefined)
-      report((e as Error).message)
+      setReview(undefined)
+      if (e instanceof SectionChoice) setChoices({ owner, message: e.message, sections: e.sections })
+      else setError((e as Error).message)
     } finally {
       setBusy(false)
     }
+  }
+  function showSections() {
+    void run(async () => {
+      setChoices({
+        owner,
+        message: "選んだ見出しの開始ページから末尾までを読みます。",
+        sections: await api<Section[]>(base + "/sections"),
+      })
+    })
   }
   function jump(m: Message) {
     setPanel(undefined)
@@ -338,7 +505,7 @@ export function Chat({
     if (!tab) return
     void run(async () => {
       const t = await api<Target>(base + "/tabs/" + tab.id + "/fork/" + m.id, {})
-      setInputs((s) => ({ ...s, [t.tab]: { ...fresh(), scope: input.scope } }))
+      setInputs((s) => ({ ...s, [t.tab]: fresh(m.trace.scope || input.scope) }))
       await refresh(t)
       question.current?.focus({ preventScroll: true })
     })
@@ -349,34 +516,55 @@ export function Chat({
       return
     }
     if (tab && !tab.label)
-      void run(async () => refresh(await api<Target>(base + "/tabs/" + tab.id, undefined, "DELETE")))
+      void run(async () =>
+        refresh(await api<Target>(base + "/tabs/" + tab.id, undefined, "DELETE")),
+      )
   }
-  async function send(req: Ask) {
-    setSending(key)
-    setPlan(undefined)
+  async function send(req: Ask, reviewed?: Plan) {
+    const progress = pendingAnswer(owner, req, live ? modelLabel(config) || config.model : "模擬回答")
+    delete scroll.current[key]
+    setSending(progress)
+    setReview(undefined)
     try {
       // Bind one-click sends to the same source snapshot as an explicit preview.
-      let confirm = req.confirm
-      if (req.mode === "live" && !confirm) {
-        const preview = await api<Plan>(base + "/preview", req)
+      let confirm = reviewed?.confirm
+      if (req.mode === "live") {
+        const preview = reviewed ?? (await api<Plan>(base + "/preview", req))
         if (
+          !live ||
           preview.provider !== config.provider ||
           preview.destination !== config.url ||
           preview.model !== config.model ||
           (preview.effort ?? undefined) !== config.effort ||
+          (preview.fileAccess && preview.fileAccess.vision !== config.vision) ||
           (!config.vision && preview.sources.some((s) => s.image))
         ) {
           throw Error("接続設定が変わったため送信を止めました。画面を再読み込みしてください。")
         }
+        if (!reviewed) {
+          if (preview.batches.length > 1) {
+            setReview({ owner, plan: preview, req })
+            return
+          }
+          // A second window can edit or add shared notes before /preview.
+          const expected = data.memory.filter((m) => !req.omit.includes(m.id))
+          if (
+            expected.length !== preview.memory.length ||
+            expected.some((m, i) => m.id !== preview.memory[i].id || m.text !== preview.memory[i].text)
+          ) {
+            await refresh()
+            throw Error("プロジェクト記憶が変わったため送信を止めました。「送信内容」で確認できます。")
+          }
+        }
         confirm = preview.confirm
       }
-      const target = await api<Target>(base + "/ask", { ...req, confirm })
-      delete scroll.current[target.tab]
-      setInputs((s) => ({ ...s, [key]: { ...fresh(), scope: req.scope } }))
-      setPlan(undefined)
+      const target = await ask(base + "/ask", { ...req, confirm }, progress.update)
+      if (draft && scroll.current[key] !== undefined) scroll.current[target.tab] = scroll.current[key]
+      setInputs((s) => ({ ...s, [target.tab]: fresh(req.scope) }))
       await refresh(target)
+      setReply(target)
     } finally {
-      setSending("")
+      setSending(undefined)
     }
   }
   function prepare(check = false) {
@@ -395,13 +583,16 @@ export function Chat({
       ...(tab ? { tab: tab.id, parent: tab.tip } : { origin }),
       q,
       scope: input.scope,
+      current: page,
+      section: canTarget ? input.section?.id : undefined,
+      reset: canTarget && input.reset,
       mode: live ? "live" : "mock",
       ...(live && config.provider === "codex" && { model: config.model, effort: config.effort }),
       refs: input.refs,
       omit: input.omit,
     }
     void run(async () => {
-      if (check) setPlan({ plan: await api<Plan>(base + "/preview", req), req })
+      if (check) setReview({ owner, plan: await api<Plan>(base + "/preview", req), req })
       else await send(req)
     })
   }
@@ -424,6 +615,8 @@ export function Chat({
     const choose = (i: number) => select(current!, siblings[i].tab, false, siblings[i].id)
     const refs = (m.trace.refs || []).map((k) => byId.get(k)).filter((v): v is Message => !!v)
     const sources = m.trace.sources || []
+    const visible =
+      sources.length <= 8 ? sources : sources.filter((s) => m.trace.cited?.includes(s.p))
     const actions = (
       <div className="msg-actions">
         <button
@@ -489,47 +682,30 @@ export function Chat({
               <Sparkles />
               アシスタント<span className="badge">{modelLabel(m.trace)}</span>
             </div>
-            <div className="body">
-              <Markdown
-                remarkPlugins={[remarkGfm, remarkMath]}
-                rehypePlugins={[rehypeKatex]}
-                components={{
-                  img: () => null,
-                  a: ({ children, href }) => {
-                    const page = href?.match(/^#folio-page-(\d+)$/)?.[1]
-                    const s = page && sources.find((item) => item.p === Number(page))
-                    return s ? (
-                      <button className="inline-cite" onClick={() => toSource(s)}>
-                        {children}
-                      </button>
-                    ) : (
-                      <span>{children}</span>
-                    )
-                  },
-                }}
-              >
-                {m.text.replace(/\[p\.\s*(\d+)\](?!\()/gi, "[p.$1](#folio-page-$1)")}
-              </Markdown>
-            </div>
+            <AnswerBody id={id} text={m.text} trace={m.trace} toSource={toSource} />
+            <Coverage sources={sources} label={m.trace.mode === "live" ? "AIに提供" : "模擬入力"} />
+            {!!m.trace.sourceReads?.length && m.trace.fileAccess && (
+              <small className="coverage">{formatNames[m.trace.fileAccess.format]} の原文を参照</small>
+            )}
             {m.trace.notes?.map((note) => (
               <small className="coverage" key={note}>
                 {note}
               </small>
             ))}
             {!m.trace.cited?.length && (
-              <small className="coverage">回答中の出典位置は特定できません。以下は参照対象です。</small>
+              <small className="coverage">回答中の出典位置は特定できません。</small>
             )}
             <div className="source-row">
-              {m.trace.cited?.length ? "出典・関連" : "参照"}
-              {sources.map((s, i) => (
+              {!!visible.length && (m.trace.cited?.length ? "出典・関連" : "参照")}
+              {visible.map((s, i) => (
                 <button
                   key={i}
-                  className={"ref" + (m.trace.cited?.includes(s.p) ? " cited" : "")}
+                  className={"ref" + (!s.snippet && m.trace.cited?.includes(s.p) ? " cited" : "")}
                   onClick={() => toSource(s)}
                   title={s.text || "原文へ移動"}
                 >
                   p.{s.p}
-                  {s.kind === "rect" ? " 範囲" : s.kind === "text" ? " 選択" : ""}
+                  {s.snippet ? " 検索抜粋" : s.kind === "rect" ? " 範囲" : s.kind === "text" ? " 選択" : ""}
                   <ArrowUpRight />
                 </button>
               ))}
@@ -570,9 +746,10 @@ export function Chat({
   }
   const toggle = (id: string, list: string[]) =>
     list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
-  const itemList = (ids: string[]) => ids.map((k) => byId.get(k)).map((m) => (m ? reference(m) : null))
+  const itemList = (ids: string[]) =>
+    ids.map((k) => byId.get(k)).map((m) => (m ? reference(m) : null))
   return (
-    <aside className="chat" hidden={hidden}>
+    <aside className="chat">
       <div
         id="splitter"
         role="separator"
@@ -603,26 +780,19 @@ export function Chat({
         </button>
         <Icon name={X} id="close" title="会話ペインを閉じる" action={close} />
       </div>
-      {current && <Tabs thread={current} onSelect={(t) => select(current, t.id)} />}
+      {current && <Tabs key={current.id} thread={current} onSelect={(t) => select(current, t.id)} />}
       <div
         className="feed"
         id="feed"
-        ref={feed}
+        ref={attachFeed}
         role="tabpanel"
         aria-label="現在の会話"
-        onScroll={(e) => {
-          const el = e.currentTarget
-          if (el.clientHeight)
-            scroll.current[key] =
-              el.scrollTop + el.clientHeight >= el.scrollHeight - 2
-                ? Number.MAX_SAFE_INTEGER
-                : el.scrollTop
-        }}
+        onLoadCapture={follow}
       >
         {origin && <CitationPreview id={id} origin={origin} locate={locate} />}
         {current ? (
           path.map(renderMessage)
-        ) : (
+        ) : !pending && (
           <div className="empty-chat">
             <Sparkles />
             <h3>新しい会話</h3>
@@ -631,12 +801,30 @@ export function Chat({
             </p>
           </div>
         )}
-        {sending === key && (
-          <div role="status" className="waiting">
-            回答を待っています…
-          </div>
-        )}
+        {pending && <PendingAnswer id={id} pending={pending} follow={follow} />}
       </div>
+      {sending && !pending && (
+        <div role="status" className="waiting">
+          別の会話で回答を待っています…
+        </div>
+      )}
+      {unread && reply && (
+        <button
+          className="waiting"
+          onClick={() => {
+            const conversation = data.threads.find((t) => t.id === reply.thread)
+            if (conversation) select(conversation, reply.tab, false, reply.answer)
+          }}
+        >
+          <MessageSquare /> 新しい回答を見る
+        </button>
+      )}
+      {error && (
+        <div role="alert" className="chat-error">
+          <span className="grow">{error}</span>
+          <Icon name={X} title="エラーを閉じる" action={() => setError("")} />
+        </div>
+      )}
       {origin && (
         <form
           className="composer"
@@ -657,12 +845,26 @@ export function Chat({
               <Paperclip />
               発言を引用{input.refs.length || ""}
             </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={showSections}
+              title="目次から章・節を指定"
+            >
+              <BookOpen />
+              目次
+            </button>
             {data.memory.length > 0 && (
               <button type="button" onClick={() => setPanel("memory")}>
                 記憶 {data.memory.filter((m) => !input.omit.includes(m.id)).length}
               </button>
             )}
-            <button type="button" className="preview-send" disabled={busy} onClick={() => prepare(true)}>
+            <button
+              type="button"
+              className="preview-send"
+              disabled={busy}
+              onClick={() => prepare(true)}
+            >
               送信内容
             </button>
           </div>
@@ -688,13 +890,25 @@ export function Chat({
                 )}
               </div>
             )}
+            {canTarget && range && (
+              <div className="reading-target">
+                <button type="button" className="ellipsis" onClick={showSections} title={range}>
+                  {range}
+                </button>
+                <Icon
+                  title="範囲を解除"
+                  name={X}
+                  action={() => patch({ section: undefined, reset: true })}
+                />
+              </div>
+            )}
             <textarea
               ref={question}
               id="question"
               rows={1}
               aria-label="質問を入力"
               placeholder="質問を入力…"
-              value={input.text}
+              value={inputText}
               disabled={!!sending}
               onChange={(e) => patch({ text: e.target.value })}
               onKeyDown={(e) => {
@@ -715,9 +929,14 @@ export function Chat({
                 id="scope"
                 value={input.scope}
                 aria-label="回答で参照する範囲"
-                onChange={(e) => patch({ scope: e.target.value as Scope })}
+                onChange={(e) =>
+                  patch({ scope: e.target.value as Scope, section: undefined, reset: true })
+                }
               >
                 <option value="all">{scopes.all}</option>
+                <option value="search">
+                  {fileReader ? fileSearch(data.document.format) + "（Codex）" : scopes.search + "（語句・リンク）"}
+                </option>
                 {origin.p && (
                   <option value="page">
                     {scopes.page}（p.{origin.p}）
@@ -731,6 +950,17 @@ export function Chat({
             </div>
           </div>
         </form>
+      )}
+      {choices && (
+        <SectionPicker
+          choices={choices}
+          close={() => setChoices(undefined)}
+          choose={(section) => {
+            patch({ section, scope: "all", reset: false })
+            setChoices(undefined)
+            question.current?.focus()
+          }}
+        />
       )}
       {panel === "refs" && (
         <Modal title="発言を引用" close={() => setPanel(undefined)}>
@@ -788,10 +1018,25 @@ export function Chat({
       {panel === "audit" && audit && (
         <Modal title="この回答の参照内容" close={() => setPanel(undefined)}>
           <small>
-            {modelLabel(audit.trace)}　{audit.trace.scope && scopes[audit.trace.scope]}
+            {modelLabel(audit.trace)}　{audit.trace.scope === "search" && audit.trace.fileAccess
+              ? fileSearch(audit.trace.fileAccess.format)
+              : audit.trace.scope && scopes[audit.trace.scope]}
           </small>
           <div className="endpoint">{audit.trace.destination}</div>
           <h4>文書の参照箇所</h4>
+          {audit.trace.viewer && (
+            <small>
+              会話開始時は p.{audit.trace.viewer.current} を表示
+              {!!audit.trace.viewer.pages.length && `　補足 p.${pageRanges(audit.trace.viewer.pages)}`}
+            </small>
+          )}
+          {!!audit.trace.sourceReads?.length && audit.trace.fileAccess && (
+            <small>{formatNames[audit.trace.fileAccess.format]} の原文を {audit.trace.sourceReads.length} 回取得</small>
+          )}
+          <Coverage sources={audit.trace.sources || []} label="参照ページ" />
+          {!!audit.trace.additional?.length && (
+            <Coverage sources={audit.trace.additional} label="うち Codex が追加取得" />
+          )}
           {audit.trace.sources?.map((s, i) => (
             <button
               className="ref"
@@ -801,7 +1046,12 @@ export function Chat({
                 toSource(s)
               }}
             >
-              p.{s.p} {s.kind === "page" ? "ページ" : labels[s.kind]} {s.image ? "＋画像" : ""}
+              p.{s.p} {s.snippet ? "検索抜粋" : s.kind === "page" ? "ページ" :
+                s.original && s.kind === "rect" ? "元PDFの一部" :
+                s.kind === "rect" && s.layout ? "閲覧ページの一部" : labels[s.kind]}
+              {s.context && (s.partial ? "（補足抜粋）" : "（補足）")}
+              {s.image && "＋画像"}
+              {s.spans ? "＋文字位置・サイズ" : s.layout && "＋座標"}
               <ArrowUpRight />
             </button>
           ))}
@@ -821,15 +1071,15 @@ export function Chat({
           })}
         </Modal>
       )}
-      {plan && (
+      {review && (
         <PlanDialog
           id={id}
-          plan={plan.plan}
+          plan={review.plan}
           close={() => {
-            if (!busy) setPlan(undefined)
+            if (!busy) setReview(undefined)
           }}
           busy={busy}
-          send={() => run(() => send({ ...plan.req, confirm: plan.plan.confirm }))}
+          send={() => run(() => send(review.req, review.plan))}
         />
       )}
     </aside>

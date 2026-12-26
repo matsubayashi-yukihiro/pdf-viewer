@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import subprocess
@@ -21,9 +22,30 @@ class BrowserUnavailable(Exception):
     """The HTML printer could not start."""
 
 
-def render_html(source: Path, target: Path):
+def render_html(source: Path, target: Path, *, structure=False):
     """Print via Chromium so MathML, SVG and print styles retain their semantics."""
     html = decode(source.read_bytes(), "html")
+    return chromium(html, target, "--structure" if structure else None)
+
+
+def readable_source(source: Path, kind: str):
+    """Read one imported file. Keep Markdown syntax and visible HTML structure."""
+    text = decode(source.read_bytes(), kind)
+    if kind == "markdown":
+        md = MarkdownIt("commonmark").enable(["table", "strikethrough"])
+        tokens = md.parse(text)
+        if not any(
+            item.type in {"html_block", "html_inline"}
+            for token in tokens
+            for item in [token, *(token.children or [])]
+        ):
+            return re.sub(r"(?i)data:image/[^\s)]+", "[埋め込み画像]", text)
+        # Inline HTML may hide comments, script elements, or non-print content.
+        text = md.renderer.render(tokens, md.options, {})
+    return chromium(text, "-", "--read")
+
+
+def chromium(html, target, mode):
     script = Path(__file__).resolve().parents[1] / "scripts" / "render-html.mjs"
     # Do not pass API keys, model settings or the original filename to the printer.
     env = {
@@ -33,9 +55,9 @@ def render_html(source: Path, target: Path):
     }
     try:
         result = subprocess.run(
-            ["node", script, target],
+            ["node", script, target, *([mode] if mode else [])],
             input=html.encode(),
-            stdout=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if mode else subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             env=env,
             timeout=60,
@@ -46,6 +68,8 @@ def render_html(source: Path, target: Path):
         raise BrowserUnavailable
     if result.returncode:
         raise ValueError("HTML printing failed or the page has no visible content")
+    if mode:
+        return json.loads(result.stdout)
 
 
 # MuPDF uses points for the page and the body font. Keep code and long URLs

@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type MutableRefObject, type PointerEvent } from "react"
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type PointerEvent,
+} from "react"
 import {
   ArrowLeft,
   BookMarked,
@@ -19,13 +26,22 @@ import {
   Search,
   X,
 } from "lucide-react"
-import { type Doc, type Origin, type Thread, type View, type Progress, imageUrl } from "./api"
+import {
+  type Doc,
+  type Origin,
+  type Position,
+  type Thread,
+  type View,
+  type Progress,
+  imageUrl,
+} from "./api"
 import { Engine, type Outline } from "./engine"
 import { Icon } from "./ui"
 
 export interface ReaderProps {
   doc: Doc
   view: View
+  history: Position[]
   progress: Progress
   threads: Thread[]
   active: string
@@ -45,8 +61,8 @@ export function Reader(props: ReaderProps) {
   const panel = useRef<HTMLDivElement>(null)
   const rail = useRef<HTMLDivElement>(null)
   const currentThumb = useRef<HTMLButtonElement>(null)
-  const [page, setPage] = useState(1)
-  const [field, setField] = useState("1")
+  const [page, setPage] = useState(view.position?.page || 1)
+  const [field, setField] = useState(String(page))
   const [scale, setScale] = useState(100)
   const [outline, setOutline] = useState<Outline[]>([])
   const [toc, setToc] = useState(false)
@@ -54,34 +70,41 @@ export function Reader(props: ReaderProps) {
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState("")
   const [results, setResults] = useState("0 / 0")
-  const [back, setBack] = useState(0)
+  const [back, setBack] = useState(props.history.at(-1)?.page || 0)
   const [ready, setReady] = useState(false)
   const [selection, setSelection] = useState<{ o: Origin; x: number; y: number }>()
-  const drag = useRef<{ p: number; start: number[]; x: number; y: number; frame?: number } | undefined>(
-    undefined,
-  )
+  const drag = useRef<
+    { p: number; start: number[]; x: number; y: number; frame?: number } | undefined
+  >(undefined)
   const nav = (p: number) => engine.current?.goPage(Math.max(1, Math.min(doc.total, p)))
   function clear() {
     setSelection(undefined)
     engine.current?.select()
-    if (panel.current?.contains(getSelection()?.anchorNode || null)) getSelection()?.removeAllRanges()
+    if (panel.current?.contains(getSelection()?.anchorNode || null))
+      getSelection()?.removeAllRanges()
   }
-  useEffect(() => {
-    const pdf = (engine.current = new Engine(panel.current!, doc.id, view.position, {
-      page: (p) => {
-        setPage(p)
-        callbacks.current.onPage(p)
-        setField(String(p))
+  useLayoutEffect(() => {
+    const pdf = (engine.current = new Engine(
+      panel.current!,
+      doc.id,
+      view.position,
+      {
+        page: (p) => {
+          setPage(p)
+          callbacks.current.onPage(p)
+          setField(String(p))
+        },
+        zoom: (s) => setScale(Math.round(s * 100)),
+        save: (position) => callbacks.current.update({ position }),
+        results: (n, total) => setResults(n + " / " + total),
+        outline: setOutline,
+        back: setBack,
+        ready: () => setReady(true),
+        error: (msg) => callbacks.current.report(msg),
+        open: (t) => callbacks.current.open(t),
       },
-      zoom: (s) => setScale(Math.round(s * 100)),
-      save: (position) => callbacks.current.update({ position }),
-      results: (n, total) => setResults(n + " / " + total),
-      outline: setOutline,
-      back: setBack,
-      ready: () => setReady(true),
-      error: (msg) => callbacks.current.report(msg),
-      open: (t) => callbacks.current.open(t),
-    }))
+      props.history,
+    ))
     const key = (e: KeyboardEvent) => {
       if (document.querySelector("dialog[open]")) return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
@@ -111,6 +134,10 @@ export function Reader(props: ReaderProps) {
       document.removeEventListener("pointerdown", dismiss, true)
       window.removeEventListener("keydown", key)
       cancelAnimationFrame(drag.current?.frame || 0)
+      // Read the viewport before React removes it, even on a switch during
+      // the scroll debounce. Only the active tab owns PDF.js and its worker.
+      const position = pdf.position()
+      if (position) callbacks.current.update({ position })
       pdf.destroy()
       engine.current = null
     }
@@ -388,13 +415,15 @@ export function Reader(props: ReaderProps) {
               元の位置に戻る（p.{back}）
             </button>
           )}
-          {(!ready || progress.indexed < doc.total || progress.noText.includes(page)) && (
+          {(!ready || !progress.ready || progress.noText.includes(page)) && (
             <div className="index-status">
               {!ready
                 ? "文書を準備中"
                 : progress.noText.includes(page)
                   ? "文字層なし · OCR未実施 · 文字検索対象外"
-                  : "索引作成中 " + progress.indexed + " / " + doc.total}
+                  : progress.indexed === doc.total
+                    ? "見出し・数式・表を確認中"
+                    : "索引作成中 " + progress.indexed + " / " + doc.total}
             </div>
           )}
           {search && (
@@ -439,7 +468,7 @@ export function Reader(props: ReaderProps) {
               ["質問", MessageSquare, ""],
               ["訳す", Languages, "選択箇所を日本語に訳してください。"],
               ["要約", List, "選択箇所を要約してください。"],
-              ["解説", Lightbulb, "選択箇所をわかりやすく解説してください。"],
+              ["解説", Lightbulb, "選択箇所を、図や原文の画像を使ってわかりやすく解説してください。"],
             ] as const
           ).map(([name, Symbol, prompt]) => (
             <button

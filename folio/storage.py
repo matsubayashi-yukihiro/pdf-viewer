@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -17,7 +18,7 @@ from pathlib import Path
 import pymupdf as pdf
 from fastapi import HTTPException
 
-from . import markup
+from . import markup, sections
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = Path(os.environ.get("FOLIO_HOME", ROOT / ".folio")).resolve()
@@ -38,6 +39,11 @@ CREATE TABLE IF NOT EXISTS documents(
  project TEXT NOT NULL DEFAULT '', view TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS pages(
  doc TEXT REFERENCES documents, p INTEGER, text TEXT, links TEXT, PRIMARY KEY(doc,p));
+CREATE TABLE IF NOT EXISTS layouts(
+ doc TEXT REFERENCES documents, p INTEGER, visual INTEGER, blocks TEXT, extra TEXT,
+ PRIMARY KEY(doc,p));
+CREATE TABLE IF NOT EXISTS outlines(
+ doc TEXT PRIMARY KEY REFERENCES documents, items TEXT, structured INTEGER);
 CREATE TABLE IF NOT EXISTS threads(
  id TEXT PRIMARY KEY, doc TEXT REFERENCES documents, origin TEXT NOT NULL,
  title TEXT NOT NULL, active TEXT, updated REAL NOT NULL);
@@ -90,7 +96,10 @@ def one(con, sql, *args):
 
 def describe(row):
     # Older libraries contain only PDFs, including some without an extension.
-    return {**row, "format": FORMATS.get(Path(row["name"]).suffix.lower(), "pdf")}
+    suffix = Path(row["name"]).suffix
+    if suffix.lower() not in FORMATS:
+        suffix = ".pdf"
+    return {**row, "format": FORMATS[suffix.lower()], "extension": suffix}
 
 
 def document(con, doc):
@@ -101,6 +110,10 @@ def document(con, doc):
 
 def path(doc):
     return HOME / f"{doc}.pdf"
+
+
+def original_path(doc, kind):
+    return path(doc).with_suffix({"pdf": ".pdf", "markdown": ".md", "html": ".html"}[kind])
 
 
 def prepare_pages(source, kind, folder):
@@ -208,6 +221,8 @@ def upgrade_html():
                         "UPDATE documents SET total=?,view=? WHERE id=?", (total, encode(view), doc)
                     )
                     con.execute("DELETE FROM pages WHERE doc=?", (doc,))
+                    con.execute("DELETE FROM layouts WHERE doc=?", (doc,))
+                    con.execute("DELETE FROM outlines WHERE doc=?", (doc,))
                     pages.replace(target)
         except Exception:
             logging.exception("Could not refresh HTML pages for %s", doc)
@@ -239,7 +254,7 @@ def import_document(stream, name):
                 digest.update(chunk)
         doc = digest.hexdigest()
         target = path(doc)
-        original = target.with_suffix({"pdf": ".pdf", "markdown": ".md", "html": ".html"}[kind])
+        original = original_path(doc, kind)
         # Reuse the exact pages to which existing selections refer.
         if target.is_file() and original.is_file():
             with db(True) as con:
@@ -282,17 +297,182 @@ def page_data(con, doc, p):
         return extract(file[p - 1])
 
 
+def layout(page, text, kind):
+    # MuPDF block order and unrotated top-left coordinates, in points.
+    blocks = [
+        [*[round(x, 2) for x in b[:4]], b[4].strip()]
+        for b in page.get_text("blocks", sort=True, flags=0)
+        if b[4].strip()
+    ]
+    visual = (
+        not text
+        or bool(
+            re.search(
+                r"[∫∂∇∑∏√≃≈≤≥∈∞\U0001d400-\U0001d7ff]|\w\s*=\s*\S|(?:図|表|figure|table)\s*\d",
+                text,
+                re.I,
+            )
+        )
+        or bool(page.get_images())
+    )
+    extra = []
+    drawings = page.get_cdrawings()
+    if kind != "html" and drawings:
+        visual = True
+        # Limit expensive table detection to possible ruled grids.
+        if sum(len(d["items"]) for d in drawings) >= 4:
+            try:
+                for table in page.find_tables(strategy="lines_strict").tables:
+                    if table.row_count >= 2 and table.col_count >= 2:
+                        extra.append({"table": table.extract()})
+            except Exception:
+                logging.debug("Table geometry unavailable", exc_info=True)
+    elif kind == "html" and len(drawings) > 6:
+        visual = True
+    return visual, blocks, extra
+
+
+def read_pages(con, d, numbers, *, coordinates=False, original=False):
+    """Search the index, or open the imported PDF itself for an original-file read."""
+    doc = d["id"]
+    if original and d["format"] != "pdf":
+        raise ValueError("Original PDF required")
+    file = None
+    try:
+        for p in numbers:
+            row = None
+            if not original:
+                row = con.execute(
+                    """SELECT text,links,visual,extra,CASE WHEN ? THEN blocks END
+                       FROM pages LEFT JOIN layouts USING(doc,p) WHERE doc=? AND p=?""",
+                    (coordinates, doc, p),
+                ).fetchone()
+            geometry = {}
+            if row and row[2] is not None:
+                text, links = row[0], json.loads(row[1])
+                visual, extra = bool(row[2]), json.loads(row[3])
+                blocks = json.loads(row[4]) if coordinates else []
+            else:
+                with PDF_LOCK:
+                    if file is None:
+                        file = pdf.open(path(doc))
+                    page = file[p - 1]
+                    text, links = extract(page)
+                    visual, blocks, extra = layout(page, text, d["format"])
+                    if original:
+                        geometry = {
+                            "size": [page.cropbox.width, page.cropbox.height],
+                            "rotation": page.rotation,
+                        }
+            yield dict(
+                p=p,
+                text=text,
+                links=links,
+                visual=visual,
+                extra=extra,
+                blocks=blocks if coordinates else [],
+                **geometry,
+            )
+    finally:
+        if file is not None:
+            with PDF_LOCK:
+                file.close()
+
+
+def outline(con, d):
+    doc, total = d["id"], d["total"]
+    cached = con.execute("SELECT items FROM outlines WHERE doc=?", (doc,)).fetchone()
+    if cached:
+        return json.loads(cached[0])
+    with PDF_LOCK, pdf.open(path(doc)) as file:
+        toc = file.get_toc(simple=False)
+    entries, bottoms = [], {}
+    for level, title, p, dest in toc:
+        if dest.get("kind") != pdf.LINK_GOTO or not 1 <= p <= total:
+            continue
+        pos = dest.get("to")
+        shared = False
+        # PyMuPDF uses a one-inch offset when there is no explicit position.
+        if isinstance(pos, pdf.Point) and pos.y > 0 and pos.y != 72:
+            # A bookmark midway through a page can follow the previous
+            # section's last paragraph. Use its actual text block boundaries.
+            if p not in bottoms:
+                blocks = next(read_pages(con, d, [p], coordinates=True))["blocks"]
+                bottoms[p] = min((b[3] for b in blocks if b[4]), default=float("inf"))
+            shared = bottoms[p] < pos.y
+        entries.append((level, title, p, shared))
+    items = sections.build(entries, total)
+    if items:
+        return items
+    pages = ((row["p"], row["text"]) for row in read_pages(con, d, range(1, total + 1)))
+    return sections.build(sections.headings(pages), total, inferred=True)
+
+
+def html_structure(doc, stop):
+    """Resolve print destinations on a disposable copy. Never move an existing anchor."""
+    source = path(doc).with_suffix(".html")
+    if not source.exists():
+        return {}
+    if not re.search(r"<(?:math|table)\b", markup.decode(source.read_bytes(), "html"), re.I):
+        return {}
+    with tempfile.TemporaryDirectory(dir=HOME) as folder:
+        probe = Path(folder) / "destinations.pdf"
+        entries = markup.render_html(source, probe, structure=True)
+        with PDF_LOCK:
+            original = pdf.open(path(doc))
+            copy = pdf.open(probe)
+        try:
+            with PDF_LOCK:
+                if len(copy) != len(original):
+                    return {}
+                names, count = copy.resolve_names(), len(copy)
+            result = {}
+            table_page = None
+            for entry in entries:
+                target = names.get(entry.pop("id"))
+                if not target or not 0 <= target["page"] < count:
+                    continue
+                p = target["page"] + 1
+                extra = result.setdefault(p, [])
+                if "latex" in entry:
+                    extra.append(entry)
+                else:
+                    if entry["table"] or p != table_page:
+                        table_page, rows = p, []
+                        extra.append({"table": rows})
+                    rows.append(entry["cells"])
+            for p in result:
+                if stop and stop.is_set():
+                    return {}
+                with PDF_LOCK:
+                    if copy[p - 1].get_text() != original[p - 1].get_text():
+                        return {}
+            return result
+        finally:
+            with PDF_LOCK:
+                original.close()
+                copy.close()
+
+
 def index(doc, stop=None):
-    """Release the renderer lock and commit between pages so open/read never wait for a book."""
+    """Commit between pages, also backfilling the layouts of existing libraries."""
     with db() as con:
-        total = document(con, doc)["total"]
-        done = {r[0] for r in con.execute("SELECT p FROM pages WHERE doc=?", (doc,))}
-    if len(done) == total:
-        return
+        d = document(con, doc)
+        done = {
+            r[0]
+            for r in con.execute(
+                "SELECT p FROM pages JOIN layouts USING(doc,p) WHERE doc=?", (doc,)
+            )
+        }
+        if (
+            len(done) == d["total"]
+            and con.execute("SELECT 1 FROM outlines WHERE doc=?", (doc,)).fetchone()
+        ):
+            return
     with PDF_LOCK:
         file = pdf.open(path(doc))
     try:
-        for p in range(1, total + 1):
+        for p in range(1, d["total"] + 1):
             if stop and stop.is_set():
                 return
             if p in done:
@@ -302,15 +482,41 @@ def index(doc, stop=None):
                     text, links = extract(file[p - 1])
                 except Exception:
                     text, links = "", []
+                try:
+                    visual, blocks, extra = layout(file[p - 1], text, d["format"])
+                except Exception:
+                    visual, blocks, extra = True, [], []
             with db(True) as con:
                 con.execute(
                     "INSERT OR IGNORE INTO pages VALUES(?,?,?,?)", (doc, p, text, encode(links))
+                )
+                con.execute(
+                    "INSERT OR IGNORE INTO layouts VALUES(?,?,?,?,?)",
+                    (doc, p, visual, encode(blocks), encode(extra)),
                 )
             if stop:
                 stop.wait(0.008)
     finally:
         with PDF_LOCK:
             file.close()
+    with db() as con:
+        items = outline(con, d)
+    enriched = {}
+    if d["format"] == "html":
+        try:
+            enriched = html_structure(doc, stop)
+        except Exception:
+            logging.warning("Structured HTML unavailable for %s", doc, exc_info=True)
+    if stop and stop.is_set():
+        return
+    with db(True) as con:
+        for p, extra in enriched.items():
+            con.execute(
+                "UPDATE layouts SET visual=1,extra=? WHERE doc=? AND p=?", (encode(extra), doc, p)
+            )
+        con.execute(
+            "INSERT OR REPLACE INTO outlines VALUES(?,?,?)", (doc, encode(items), bool(enriched))
+        )
 
 
 def clip(page, box):
@@ -353,7 +559,8 @@ def progress(con, doc):
         if row[1]
         else []
     )
-    return {"indexed": row[0], "noText": empty}
+    ready = con.execute("SELECT structured FROM outlines WHERE doc=?", (doc,)).fetchone()
+    return {"indexed": row[0], "noText": empty, "ready": bool(ready)}
 
 
 def threads(con, doc):

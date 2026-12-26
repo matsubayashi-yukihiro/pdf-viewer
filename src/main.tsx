@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { createRoot } from "react-dom/client"
 import {
   BookOpen,
-  ChevronDown,
   CircleHelp,
   FileText,
   FolderOpen,
   History,
+  Pencil,
   Plus,
+  RotateCcw,
   Scan,
   Settings2,
   Trash2,
@@ -19,8 +20,10 @@ import {
   pageLabel,
   type Data,
   type Doc,
+  type FileInfo,
   type Library,
   type Origin,
+  type Position,
   type Target,
   type Thread,
   type View,
@@ -30,15 +33,23 @@ import type { Engine } from "./engine"
 import { Reader } from "./Reader"
 import { Chat, type Draft } from "./Chat"
 import { CodexSettings, useCodexChoice } from "./CodexSettings"
+import { DocumentTabs, useDocumentTabs, type Activity } from "./DocumentTabs"
+import { Rename } from "./Rename"
 import "pdfjs-dist/web/pdf_viewer.css"
 import "katex/dist/katex.min.css"
 import "./style.css"
 
 interface Controls {
   library: Library
-  choose: () => void
   report: (text: string) => void
   reload: () => Promise<Library>
+  live: boolean
+  setLive: (b: boolean) => void
+  codex: ReturnType<typeof useCodexChoice>
+}
+
+function selectedModel({ config }: Library, { choice }: Controls["codex"]) {
+  return config.provider === "codex" && choice ? { ...config, ...choice } : config
 }
 
 function Settings({
@@ -52,9 +63,6 @@ function Settings({
   report,
 }: Controls & {
   data: Data
-  live: boolean
-  setLive: (b: boolean) => void
-  codex: ReturnType<typeof useCodexChoice>
   refresh: () => Promise<void>
   close: () => void
 }) {
@@ -179,13 +187,82 @@ function Settings({
   )
 }
 
-function Workspace({ initial, ...controls }: { initial: Data } & Controls) {
-  const { library, choose, reload, report } = controls
-  const [data, setData] = useState(initial)
+type Dialog = "settings" | "threads" | "help" | "new" | undefined
+interface PanelProps extends Controls {
+  id: string
+  active: boolean
+  modal: Dialog
+  setModal: (modal: Dialog) => void
+  onActivity: (id: string, value?: Activity) => void
+}
+
+function DocumentPanel(props: PanelProps) {
+  const { id, active, library } = props
+  const [data, setData] = useState<Data>()
+  const [error, setError] = useState("")
+  const [retry, setRetry] = useState(0)
+  const loaded = useRef<Library | null>(null)
+  const project = data?.document.project
+  useEffect(() => {
+    // Load each document on first use. A library change can update shared
+    // project memory, but must never replace an in-flight chat or selection.
+    if (!active || loaded.current === library || project === "") return
+    let ignore = false
+    setError("")
+    api<Data>("docs/" + id).then(
+      (next) => {
+        if (ignore) return
+        loaded.current = next.document.project ? library : null
+        setData((prev) => (prev ? { ...prev, memory: next.memory } : next))
+      },
+      (e) => {
+        if (!ignore) setError(e.message)
+      },
+    )
+    return () => {
+      ignore = true
+    }
+  }, [active, id, library, project, retry])
+  return (
+    <div
+      id={"panel-" + id}
+      className="document-panel"
+      role="tabpanel"
+      aria-labelledby={"doc-" + id}
+      hidden={!active}
+    >
+      {data ? (
+        <Workspace {...props} data={data} change={(fn) => setData((prev) => prev && fn(prev))} />
+      ) : (
+        active && (
+          <div className="loading-document" role="status">
+            {error || "文書を読み込んでいます…"}
+            {error && (
+              <button className="action" onClick={() => setRetry(retry + 1)}>
+                再試行
+              </button>
+            )}
+          </div>
+        )
+      )}
+    </div>
+  )
+}
+
+function Workspace({
+  data,
+  change,
+  ...controls
+}: PanelProps & {
+  data: Data
+  change: (fn: (prev: Data) => Data) => void
+}) {
+  const { library, reload, report, live, codex, modal, setModal, active, onActivity } = controls
   const doc = data.document,
     id = doc.id,
     base = "docs/" + id
   const engine = useRef<Engine | null>(null)
+  const history = useRef<Position[]>([])
   const [view, setView] = useState<View>(() => ({
     rail: innerWidth > 1080,
     pane: innerWidth > 860,
@@ -194,18 +271,16 @@ function Workspace({ initial, ...controls }: { initial: Data } & Controls) {
   }))
   const state = useRef(view)
   const [page, setPage] = useState(doc.view.position?.page || 1)
-  const [modal, setModal] = useState<"settings" | "threads" | "help" | "new">()
-  const [live, setLive] = useState(() => {
-    const saved = localStorage.getItem("folio-live")
-    return library.config.ready && (saved === null ? library.config.provider === "codex" : saved === "true")
-  })
-  const codex = useCodexChoice()
-  const config = library.config.provider === "codex" && codex.choice
-    ? { ...library.config, ...codex.choice }
-    : library.config
+  const config = selectedModel(library, codex)
   const [draft, setDraft] = useState<Draft | undefined>(
-    initial.threads.length ? undefined : { origin: { type: "doc", boxes: [] }, prompt: "" },
+    data.threads.length ? undefined : { id: 0, origin: { type: "doc", boxes: [] }, prompt: "" },
   )
+  const selection = useRef(0)
+  const revision = selection.current
+  function chooseDraft(next?: Omit<Draft, "id">) {
+    selection.current++
+    setDraft(next && { ...next, id: selection.current })
+  }
   const [focus, setFocus] = useState<{ id: string }>()
   const thread = data.threads.find((t) => t.id === view.thread) || data.threads[0]
   const saveTimer = useRef<number>(0)
@@ -243,21 +318,21 @@ function Workspace({ initial, ...controls }: { initial: Data } & Controls) {
     }
   }, [id])
   useEffect(() => {
-    if (data.progress.indexed === doc.total) return
+    if (!active || data.progress.ready) return
     const timer = setInterval(async () => {
       try {
         const progress = await api<Data["progress"]>(base + "/progress")
-        setData((prev) => ({ ...prev, progress }))
-        if (progress.indexed === doc.total) clearInterval(timer)
+        change((prev) => ({ ...prev, progress }))
+        if (progress.ready) clearInterval(timer)
       } catch {
         clearInterval(timer)
       }
     }, 600)
     return () => clearInterval(timer)
-  }, [id, data.progress.indexed === doc.total])
+  }, [id, active, data.progress.ready])
   useEffect(() => {
-    document.title = doc.name + " — Folio"
-  }, [doc.name])
+    if (!active) flush()
+  }, [active, flush])
   const narrow = () => innerWidth <= 860
   function setPageNumber(n: number) {
     setPage(n)
@@ -268,7 +343,7 @@ function Workspace({ initial, ...controls }: { initial: Data } & Controls) {
   const start = (origin: Origin, prompt = "") => {
     setModal(undefined)
     update({ pane: true })
-    setDraft({ origin, prompt })
+    chooseDraft({ origin, prompt })
   }
   function locate(o: Origin) {
     if (narrow()) update({ pane: false })
@@ -276,11 +351,11 @@ function Workspace({ initial, ...controls }: { initial: Data } & Controls) {
   }
   const select = (t: Thread, tab = t.active, jump = false, mid?: string) => {
     setModal(undefined)
-    setDraft(undefined)
+    chooseDraft()
     update({ thread: t.id, pane: true })
     setFocus(mid ? { id: mid } : undefined)
     if (tab !== t.active) {
-      setData((prev) => ({
+      change((prev) => ({
         ...prev,
         threads: prev.threads.map((row) => (row.id === t.id ? { ...row, active: tab } : row)),
       }))
@@ -290,7 +365,22 @@ function Workspace({ initial, ...controls }: { initial: Data } & Controls) {
   }
   async function refresh(target?: Target) {
     const fresh = await api<Data>(base)
-    setData(fresh)
+    // Switching documents leaves the originating conversation selected.
+    // An explicit choice within this document takes precedence over a late reply.
+    if (target?.answer && selection.current !== revision) {
+      change((prev) => {
+        const branch = prev.threads.find((t) => t.id === target.thread)?.active
+        if (!branch) return fresh
+        return {
+          ...fresh,
+          threads: fresh.threads.map((t) =>
+            t.id === target.thread ? { ...t, active: branch } : t,
+          ),
+        }
+      })
+      return
+    }
+    change(() => fresh)
     if (target) {
       update({ thread: target.thread })
       setDraft(undefined)
@@ -304,65 +394,41 @@ function Workspace({ initial, ...controls }: { initial: Data } & Controls) {
     : undefined
   return (
     <>
-      <header className="top">
-        <Brand />
-        <div className="sep" />
-        <button className="docname" onClick={choose} title="文書を切り替える">
-          <FileText />
-          <span className="ellipsis">{doc.name}</span>
-          <span className="badge">{formatNames[doc.format]}</span>
-          <ChevronDown />
-        </button>
-        <div className="top-actions">
-          <button id="open" title="文書を開く" onClick={choose}>
-            <FolderOpen />
-            <span>文書を開く</span>
-          </button>
-          <button id="help" title="使い方" onClick={() => setModal("help")}>
-            <CircleHelp />
-          </button>
-          <button id="settings" title="モデルとプロジェクト" onClick={() => setModal("settings")}>
-            <Settings2 />
-          </button>
-          <button id="threads" title="会話一覧" onClick={() => setModal("threads")}>
-            <History />
-            <span>会話一覧</span>
-          </button>
-          <button className="primary" id="newChat" title="新しい会話" onClick={() => setModal("new")}>
-            <Plus />
-            <span>新しい会話</span>
-          </button>
-        </div>
-      </header>
       <main
         className="workspace"
         style={width ? ({ "--chat": width + "px" } as CSSProperties) : undefined}
       >
-        <Reader
-          doc={doc}
-          view={view}
-          active={thread?.id || ""}
-          progress={data.progress}
-          threads={data.threads}
-          draft={draft?.origin}
-          engine={engine}
-          start={start}
-          update={update}
-          onPage={setPageNumber}
-          open={(t) => select(t)}
-          report={report}
-        />
+        {active && (
+          <Reader
+            doc={doc}
+            view={state.current}
+            history={history.current}
+            active={thread?.id || ""}
+            progress={data.progress}
+            threads={data.threads}
+            draft={draft?.origin}
+            engine={engine}
+            start={start}
+            update={update}
+            onPage={setPageNumber}
+            open={(t) => select(t)}
+            report={report}
+          />
+        )}
         <Chat
           data={data}
+          page={page}
           config={config}
           live={live}
           draft={draft}
           thread={thread}
+          active={active}
+          onActivity={onActivity}
           hidden={!view.pane}
           focus={focus}
           update={(w) => update({ width: Math.max(315, Math.min(innerWidth - 415, w)) })}
           close={() => update({ pane: false })}
-          cancel={() => setDraft(undefined)}
+          cancel={() => chooseDraft()}
           locate={locate}
           select={select}
           refresh={refresh}
@@ -427,12 +493,6 @@ function Workspace({ initial, ...controls }: { initial: Data } & Controls) {
         <Settings
           {...controls}
           data={data}
-          live={live}
-          codex={codex}
-          setLive={(value) => {
-            setLive(value)
-            localStorage.setItem("folio-live", String(value))
-          }}
           refresh={async () => {
             await refresh()
             await reload()
@@ -448,10 +508,31 @@ function Workspace({ initial, ...controls }: { initial: Data } & Controls) {
               HTMLとMarkdownには閲覧用のページ番号が付きます。スクリプトや外部ファイルは読み込みません。
             </li>
             <li>
-              本文を選択するか「範囲選択」で表や図を囲み、「質問」を押します。文字層がないページでは画像を使えます。
+              複数のファイルは上部の文書タブで切り替えます。別の文書を読んでいる間も回答を続けます。
+              文書タブと会話の分岐タブはドラッグ、または Shift + ← / → で並べ替えられます。
             </li>
             <li>
-              「ここから分岐」で新しいタブを開けます。吹き出しで再開し、別の議論を参照する場合は「発言を引用」を使います。
+              タブ数のボタンか Ctrl / ⌘ + K で文書タブを検索し、固定や開き直しができます。
+              右クリックでほかのタブをまとめて閉じられます。固定したタブは左側に残ります。
+              閉じても文書や会話は一覧に残り、再読み込みまでは直近10件の下書きも戻せます。
+            </li>
+            <li>
+              タブの鉛筆か F2 でファイル名を変更できます。「AIで候補を作成」で先頭の最大2ページから
+              タイトルを読み取ります。新しい名前で元の形式のファイルをダウンロードできます。
+            </li>
+            <li>
+              本文を選択するか「範囲選択」で表や図を囲み、「質問」を押します。「解説」からは図や原文の画像を使った説明を頼めます。回答の図はクリックで拡大できます。
+            </li>
+            <li>
+              「全文読解・範囲指定」で文書全体を読むか、「目次」や「第6章」「p.12–15」で範囲を絞ります。
+              続く質問には同じ範囲を使います。対象の × で解除できます。
+            </li>
+            <li>
+              Codex は PDF・HTML・Markdown の原文を調べ、必要な図表を拡大できます。
+              最初の質問には閲覧中のページと前後1ページを補足します。「このページのみ」「選択範囲のみ」では範囲を広げません。
+            </li>
+            <li>
+              「ここから分岐」で会話の分岐タブを開けます。吹き出しで再開し、別の議論を参照する場合は「発言を引用」を使います。
             </li>
             <li>
               出典を押すと原文に移動します。「元の位置に戻る」または Alt + ← で戻れます。Ctrl + F
@@ -469,67 +550,78 @@ function Workspace({ initial, ...controls }: { initial: Data } & Controls) {
 
 function App() {
   const [library, setLibrary] = useState<Library>()
-  const [data, setData] = useState<Data>()
-  const [files, setFiles] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [notice, setNotice] = useState("")
-  const [drag, setDrag] = useState(false)
-  const timer = useRef(0)
-  const input = useRef<HTMLInputElement>(null)
-  const ticket = useRef(0)
-  function report(text: string) {
-    setNotice(text)
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setNotice(""), 4800)
-  }
+  const [error, setError] = useState(false)
   async function reload() {
     const lib = await api<Library>("library")
     setLibrary(lib)
     return lib
   }
-  async function open(id: string) {
-    const current = ++ticket.current
-    setFiles(false)
-    if (id === data?.document.id) return
-    try {
-      const r = await api<Data>("docs/" + id)
-      if (current !== ticket.current) return
-      localStorage.setItem("folio-last", id)
-      setData(r)
-    } catch (e) {
-      report((e as Error).message)
-    }
+  function connect() {
+    setError(false)
+    void reload().catch(() => setError(true))
   }
-  useEffect(() => {
-    void reload()
-      .then((lib) => {
-        const last = lib.docs.find((d) => d.id === localStorage.getItem("folio-last")) || lib.docs[0]
-        if (last) void open(last.id)
-      })
-      .catch(() => report("サーバーに接続できません。"))
-  }, [])
+  useEffect(connect, [])
+  if (library) return <LibraryView library={library} reload={reload} />
+  return (
+    <main className="loading-document" role="status">
+      {error ? (
+        <>
+          サーバーに接続できません。
+          <button className="action" onClick={connect}>
+            再接続
+          </button>
+        </>
+      ) : (
+        "読み込み中…"
+      )}
+    </main>
+  )
+}
+
+function LibraryView({ library, reload }: Pick<Controls, "library" | "reload">) {
+  const documents = useDocumentTabs(library.docs)
+  const [modal, setModal] = useState<Dialog>()
+  const [live, setLive] = useState(() => {
+    const saved = localStorage.getItem("folio-live")
+    return (
+      library.config.ready &&
+      (saved === null ? library.config.provider === "codex" : saved === "true")
+    )
+  })
+  const codex = useCodexChoice()
+  const [files, setFiles] = useState(false)
+  const [renaming, setRenaming] = useState<FileInfo>()
+  const [loading, setLoading] = useState(false)
+  const [notice, setNotice] = useState("")
+  const [drag, setDrag] = useState(false)
+  const timer = useRef(0)
+  const input = useRef<HTMLInputElement>(null)
+  function report(text: string) {
+    setNotice(text)
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setNotice(""), 4800)
+  }
   async function importFiles(selected?: FileList) {
     setLoading(true)
+    setModal(undefined)
     setFiles(false)
     setNotice("")
     try {
       const items = selected ? Array.from(selected) : [null]
       const errors: string[] = []
-      let first = ""
+      let opened = false
       for (const file of items) {
         const form = new FormData()
         if (file) form.append("file", file)
         try {
           const doc = await api<Doc>(file ? "import" : "sample", file ? form : {})
-          if (!first) {
-            first = doc.id
-            await open(first)
-          }
+          documents.open(doc, !opened)
+          opened = true
         } catch (e) {
           errors.push((file ? file.name + "　" : "") + (e as Error).message)
         }
       }
-      if (first) await reload()
+      if (opened) await reload()
       if (errors.length) {
         const more = errors.length > 1 ? "（ほか" + (errors.length - 1) + "件）" : ""
         report(errors[0] + more)
@@ -554,13 +646,27 @@ function App() {
         </button>
       </div>
       <div className="choice-list">
-        {library?.docs.map((d) => (
-          <button key={d.id} aria-pressed={data?.document.id === d.id} onClick={() => open(d.id)}>
-            <small>
-              {formatNames[d.format]}　{d.total} ページ　{d.project}
-            </small>
-            {d.name}
-          </button>
+        {library.docs.map((d) => (
+          <div className="library-file" key={d.id}>
+            <button
+              aria-pressed={documents.active === d.id}
+              onClick={() => {
+                setFiles(false)
+                documents.open(d)
+              }}
+            >
+              <small>
+                {formatNames[d.format]}　{d.total} ページ　{d.project}
+                {documents.visible.some((t) => t.id === d.id) && "　開いています"}
+              </small>
+              {d.name}
+            </button>
+            <Icon
+              name={Pencil}
+              title={d.name + " のファイル名を変更"}
+              action={() => setRenaming(d)}
+            />
+          </div>
         ))}
       </div>
     </>
@@ -570,7 +676,7 @@ function App() {
       className="app"
       onDragOver={(e) => {
         e.preventDefault()
-        setDrag(true)
+        if (e.dataTransfer.types.includes("Files")) setDrag(true)
       }}
       onDragLeave={(e) => {
         if (!e.relatedTarget) setDrag(false)
@@ -592,31 +698,93 @@ function App() {
           e.target.value = ""
         }}
       />
-      {data && library ? (
-        <Workspace
-          key={data.document.id}
-          initial={data}
-          library={library}
-          choose={() => setFiles(true)}
-          reload={reload}
-          report={report}
-        />
+      {documents.active ? (
+        <header className="top">
+          <Brand />
+          <div className="sep" />
+          <DocumentTabs {...documents} rename={setRenaming} />
+          <div className="top-actions">
+            <button id="open" title="文書を開く" onClick={() => setFiles(true)}>
+              <FolderOpen />
+              <span>文書を開く</span>
+            </button>
+            <button id="help" title="使い方" onClick={() => setModal("help")}>
+              <CircleHelp />
+            </button>
+            <button id="settings" title="モデルとプロジェクト" onClick={() => setModal("settings")}>
+              <Settings2 />
+            </button>
+            <button id="threads" title="会話一覧" onClick={() => setModal("threads")}>
+              <History />
+              <span>会話一覧</span>
+            </button>
+            <button
+              className="primary"
+              id="newChat"
+              title="新しい会話"
+              onClick={() => setModal("new")}
+            >
+              <Plus />
+              <span>新しい会話</span>
+            </button>
+          </div>
+        </header>
       ) : (
         <main className="welcome">
           <section>
             <Brand />
             <h1>文書を開く</h1>
             <p>PDF、HTML、Markdownをここにドロップして、読んでいる箇所から会話を始められます。</p>
+            {documents.closed[0] && (
+              <button
+                className="reopen-tab"
+                onClick={() => documents.open(documents.closed[0])}
+              >
+                <RotateCcw />閉じたタブを開き直す
+                <span className="ellipsis">{documents.closed[0].name}</span>
+              </button>
+            )}
             {options}
             <small>文書と会話はこのPCに保存されます。閲覧時に外部送信は行いません。</small>
           </section>
         </main>
       )}
+      {documents.tabs.map(({ id }) => (
+        <DocumentPanel
+          key={id}
+          id={id}
+          active={documents.active === id}
+          modal={documents.active === id ? modal : undefined}
+          setModal={setModal}
+          onActivity={documents.activity}
+          library={library}
+          live={live}
+          setLive={(value) => {
+            setLive(value)
+            localStorage.setItem("folio-live", String(value))
+          }}
+          codex={codex}
+          reload={reload}
+          report={report}
+        />
+      ))}
       {files && (
         <Modal title="文書を開く・切り替える" close={() => setFiles(false)}>
           <small>PDF（.pdf）、HTML（.html、.htm）、Markdown（.md、.markdown）</small>
           {options}
         </Modal>
+      )}
+      {renaming && (
+        <Rename
+          doc={renaming}
+          config={selectedModel(library, codex)}
+          live={live}
+          close={() => setRenaming(undefined)}
+          saved={() => {
+            setRenaming(undefined)
+            void reload().catch((e) => report(e.message))
+          }}
+        />
       )}
       {drag && (
         <div className="drop">

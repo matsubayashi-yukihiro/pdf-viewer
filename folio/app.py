@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import queue
 import threading
@@ -10,14 +11,14 @@ from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import codex, llm
+from . import codex, llm, naming
 from . import storage as st
-from .context import Question, lineage, plan, resolve
+from .context import Question, freeze, lineage, plan, resolve
 from .storage import db, document, encode, one
 
 
@@ -45,7 +46,8 @@ async def lifespan(app):
     jobs = app.state.jobs = queue.Queue()
     stop = threading.Event()
     with db() as con:
-        for d in con.execute("""SELECT id FROM documents WHERE total>
+        for d in con.execute("""SELECT id FROM documents WHERE NOT EXISTS
+                             (SELECT 1 FROM outlines WHERE doc=id) OR total>
                              (SELECT count(*) FROM pages WHERE doc=id) ORDER BY opened DESC"""):
             jobs.put(d[0])
     thread = threading.Thread(target=worker, args=(jobs, stop), daemon=True)
@@ -152,6 +154,12 @@ def progress(doc: str):
         return st.progress(con, doc)
 
 
+@app.get("/api/docs/{doc}/sections")
+def sections(doc: str):
+    with db() as con:
+        return st.outline(con, document(con, doc))
+
+
 @app.get("/api/docs/{doc}/file")
 def pdf_file(doc: str):
     with db() as con:
@@ -159,6 +167,42 @@ def pdf_file(doc: str):
     return FileResponse(
         st.path(doc), media_type="application/pdf", headers={"Content-Disposition": "attachment"}
     )
+
+
+@app.get("/api/docs/{doc}/download")
+def download(doc: str):
+    with db() as con:
+        d = document(con, doc)
+    # Serve the original bytes as an attachment, including untrusted HTML.
+    source = st.original_path(doc, d["format"])
+    if not source.is_file():
+        raise HTTPException(404, "取り込み時のファイルが見つかりません。")
+    return FileResponse(
+        source, media_type="application/octet-stream", filename=naming.download_name(d)
+    )
+
+
+@app.post("/api/docs/{doc}/name/suggest")
+def suggest_name(doc: str, req: naming.SuggestionRequest):
+    return {"stem": naming.suggest(doc, req)}
+
+
+class Rename(BaseModel):
+    previous: str
+    stem: str
+
+
+@app.put("/api/docs/{doc}/name")
+def rename(doc: str, body: Rename):
+    with db(True) as con:
+        d = document(con, doc)
+        if d["name"] != body.previous:
+            raise HTTPException(
+                409, "別の画面でファイル名が変更されました。画面を再読み込みしてください。"
+            )
+        name = naming.filename(body.stem, d["extension"])
+        con.execute("UPDATE documents SET name=? WHERE id=?", (name, doc))
+    return {"name": name}
 
 
 @app.get("/api/docs/{doc}/image/{p}")
@@ -298,7 +342,7 @@ def preview(doc: str, req: Question):
         # Retain a bounded number of previews while the index can still change.
         with app.state.preview_lock:
             previews = app.state.previews
-            previews[token] = (time.monotonic(), config["vision"], (body["sources"], body["notes"]))
+            previews[token] = (time.monotonic(), config["vision"], freeze(body))
             previews.move_to_end(token)
             if len(previews) > 16:
                 previews.popitem(last=False)
@@ -306,7 +350,7 @@ def preview(doc: str, req: Question):
 
 
 @app.post("/api/docs/{doc}/ask")
-def ask(doc: str, req: Question):
+def ask(doc: str, req: Question, request: Request):
     config = llm.config()
     frozen = None
     if req.mode == "live":
@@ -326,7 +370,47 @@ def ask(doc: str, req: Question):
                 409,
                 "参照内容が変わったか、確認期限が切れました。送信内容をもう一度確認してください。",
             )
-    answer, model = llm.complete(body)
+    # Check the preview before opening the stream so conflicts still return HTTP 409.
+    if req.mode == "live" and request.headers.get("accept") == "application/x-ndjson":
+        return StreamingResponse(
+            stream_answer(doc, req, body),
+            media_type="application/x-ndjson",
+            headers={"X-Accel-Buffering": "no"},
+        )
+    return save_answer(doc, req, body, *llm.complete(body))
+
+
+async def stream_answer(doc, req, body):
+    # Both providers run synchronously in a worker. Keep the ASGI loop free to
+    # flush deltas and handle other documents while inference is in progress.
+    loop = asyncio.get_running_loop()
+    events = asyncio.Queue()
+    closed = threading.Event()
+
+    def emit(kind, text):
+        if closed.is_set():
+            raise asyncio.CancelledError
+        loop.call_soon_threadsafe(events.put_nowait, {"type": kind, "text": text})
+
+    task = asyncio.create_task(asyncio.to_thread(llm.complete, body, emit))
+    task.add_done_callback(lambda _: events.put_nowait(None))
+    try:
+        while (event := await events.get()) is not None:
+            yield encode(event) + "\n"
+        answer, model = await task
+        target = await asyncio.to_thread(save_answer, doc, req, body, answer, model)
+        yield encode({"type": "done", "target": target}) + "\n"
+    except HTTPException as exc:
+        yield encode({"type": "error", "text": exc.detail}) + "\n"
+    except Exception:
+        logging.exception("Answer stream failed for %s", doc)
+        yield encode({"type": "error", "text": "回答の取得または保存に失敗しました。"}) + "\n"
+    finally:
+        closed.set()
+        task.cancel()
+
+
+def save_answer(doc, req, body, answer, model):
     trace = llm.trace({**body, "model": model}, answer)
     with db(True) as con:
         # Never overwrite an existing tip if another window sent during inference.
@@ -345,7 +429,17 @@ def ask(doc: str, req: Question):
             """INSERT INTO messages(id,thread,parent,role,text,trace,tab)
                            VALUES(?,?,?,?,?,?,?)""",
             [
-                (user, thread, req.parent, "user", req.q, encode({"refs": trace["refs"]}), tab),
+                (
+                    user,
+                    thread,
+                    req.parent,
+                    "user",
+                    req.q,
+                    encode(
+                        {"refs": trace["refs"], "scope": body["scope"], "target": body["target"]}
+                    ),
+                    tab,
+                ),
                 (reply, thread, user, "answer", answer, encode(trace), tab),
             ],
         )
@@ -359,7 +453,9 @@ def ask(doc: str, req: Question):
             con.execute(
                 "INSERT INTO tabs VALUES(?,?,?,?,?,?,?)", (tab, thread, 0, reply, None, None, req.q)
             )
-        con.execute("UPDATE threads SET active=?,updated=? WHERE id=?", (tab, time.time(), thread))
+        # The user can select a different branch while the model is working.
+        # Only explicit navigation changes the selection of an existing thread.
+        con.execute("UPDATE threads SET updated=? WHERE id=?", (time.time(), thread))
     return dict(thread=thread, tab=tab, answer=reply)
 
 
